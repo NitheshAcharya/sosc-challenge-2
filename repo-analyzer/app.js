@@ -461,6 +461,10 @@
     window.RepoRender.renderOpportunities(report, el, selectedNumber);
     window.RepoRender.renderHealth(report, el);
 
+    if (window.RepoAIAssistant && typeof window.RepoAIAssistant.setReport === "function") {
+      window.RepoAIAssistant.setReport(report);
+    }
+
     if (selectedNumber) {
       const issue =
         report.issues.all.find((item) => item.number === selectedNumber) || report.issueDetail;
@@ -509,6 +513,9 @@
     const controller = new AbortController();
     state.controller = controller;
     clearError();
+    if (window.RepoAIAssistant && typeof window.RepoAIAssistant.reset === "function") {
+      window.RepoAIAssistant.reset();
+    }
     setLoading(
       true,
       "Fetching repository data from GitHub…",
@@ -612,6 +619,10 @@
     elements.results.addEventListener("click", onResultsClick);
     elements.results.addEventListener("change", onResultsChange);
     elements.results.addEventListener("keydown", onResultsKeydown);
+
+    if (window.RepoAIAssistant && typeof window.RepoAIAssistant.init === "function") {
+      window.RepoAIAssistant.init();
+    }
 
     setActiveTab("overview");
     initialized = true;

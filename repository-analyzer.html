@@ -24,6 +24,7 @@
   <script src="repo-analyzer/issue-guide.js" defer></script>
   <script src="repo-analyzer/collect.js" defer></script>
   <script src="repo-analyzer/markdown.js" defer></script>
+  <script src="repo-analyzer/ai-assistant.js" defer></script>
   <script src="repo-analyzer/render.js" defer></script>
   <script src="repo-analyzer/render-issues.js" defer></script>
   <script src="repo-analyzer/app.js" defer></script>
@@ -71,7 +72,7 @@
           <div>
             <p class="section-kicker">Tool 02 &middot; GitHub Repository Analyzer</p>
             <h2 id="issue-explainer-title">Understand a GitHub repository before you contribute</h2>
-            <p>Paste a public GitHub repository or issue link. OpenSource Buddy reads GitHub&rsquo;s public API and a small sample of source files, explains the project, its files, open issues and contribution opportunities, and runs built-in static checks that report exact file names, line numbers, explanations and evidence &mdash; no AI service, no API key, and repository code is never executed.</p>
+            <p>Paste a public GitHub repository or issue link. OpenSource Buddy reads GitHub&rsquo;s public API and a small sample of source files, explains the project, its files, open issues and contribution opportunities, and runs built-in static checks that report exact file names, line numbers, explanations and evidence. The built-in checks work without AI; the optional AI Repository Assistant uses Groq Cloud through a small local backend when configured, and repository code is never executed or modified.</p>
           </div>
           <p class="safe-badge">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5.2c0 4.2 2.8 7.8 7 9.8 4.2-2 7-5.6 7-9.8V6l-7-3Z"/><path d="m9 12 2.1 2.1L15.2 10"/></svg>
@@ -118,6 +119,7 @@
               <li>Codebase Explorer with important files, languages and README</li>
               <li>Issues &amp; Bugs with code-level findings showing exact file, line, explanation and evidence</li>
               <li>Confirmed findings kept separate from possible concerns, plus a Contribution Assistant</li>
+              <li>Optional AI Repository Assistant grounded in the analyzer results (needs the local backend and a Groq API key)</li>
             </ul>
           </div>
 
@@ -200,7 +202,7 @@
                 <article class="ra-card ra-coverage-card">
                   <p class="detail-label">Analysis coverage</p>
                   <h3>What was actually checked</h3>
-                  <p class="ra-card-note">Only a bounded sample of source files is downloaded as text. Built-in browser-side checks run on that sample; repository code is never executed and no repository content is uploaded to an AI service.</p>
+                  <p class="ra-card-note">Only a bounded sample of source files is downloaded as text. Built-in browser-side checks run on that sample and never upload content automatically; repository code is never executed. The optional AI Assistant sends only a compact summary of analyzer results to Groq Cloud when you ask it to.</p>
                   <p class="ra-meta-line" id="ra-coverage-summary"></p>
                   <div class="ra-coverage-section">
                     <h4>Tools and analyzers actually executed</h4>
@@ -221,6 +223,48 @@
                     <h4>Unsupported file types, skipped files and limitations</h4>
                     <ul class="ra-coverage-limits" id="ra-coverage-limits"></ul>
                   </div>
+                </article>
+
+                <article class="ra-card ra-ai-card" id="ra-ai-assistant" aria-labelledby="ra-ai-title">
+                  <div class="ra-ai-head">
+                    <div>
+                      <p class="detail-label">Optional cloud assistant</p>
+                      <h3 id="ra-ai-title">AI Repository Assistant</h3>
+                      <p class="ra-card-note">Ask for a beginner-friendly explanation of this repository, its detected code findings, or contribution ideas. Answers come from an open-weight Groq Cloud model (default openai/gpt-oss-120b) and are grounded in the analyzer results for this repository only.</p>
+                    </div>
+                    <span class="ra-ai-badge">Groq Cloud</span>
+                  </div>
+
+                  <p class="ra-ai-status is-checking" id="ra-ai-status" role="status" aria-live="polite">Checking AI Assistant availability...</p>
+
+                  <div class="ra-ai-prompts" role="group" aria-label="Suggested AI assistant tasks">
+                    <button class="ra-ai-prompt" type="button" data-ra-ai-task="overview">Explain this repository</button>
+                    <button class="ra-ai-prompt" type="button" data-ra-ai-task="findings">Explain detected code findings</button>
+                    <button class="ra-ai-prompt" type="button" data-ra-ai-task="contribute">Suggest contribution steps</button>
+                  </div>
+
+                  <div class="ra-ai-log" id="ra-ai-log" aria-live="polite" aria-atomic="false" hidden></div>
+                  <p class="ra-ai-empty" id="ra-ai-empty">No AI answer yet. Choose a suggested task or type a question about this analysis.</p>
+
+                  <div class="ra-ai-loading" id="ra-ai-loading" role="status" hidden>
+                    <span class="ra-ai-spinner" aria-hidden="true"></span>
+                    <span>Asking the cloud assistant&hellip;</span>
+                  </div>
+
+                  <p class="ra-ai-error" id="ra-ai-error" role="alert" hidden></p>
+
+                  <form class="ra-ai-form" id="ra-ai-form" novalidate>
+                    <label class="ra-ai-label" for="ra-ai-question">Ask a question about this repository analysis</label>
+                    <div class="ra-ai-input-row">
+                      <textarea class="ra-ai-input" id="ra-ai-question" name="ra-ai-question" rows="2" maxlength="1000" placeholder="Example: Which finding should I investigate first?" aria-describedby="ra-ai-note"></textarea>
+                      <div class="ra-ai-actions">
+                        <button class="ra-ai-ask" id="ra-ai-ask" type="submit">Ask Assistant</button>
+                        <button class="ra-ai-clear" id="ra-ai-clear" type="button" hidden>Clear chat</button>
+                      </div>
+                    </div>
+                  </form>
+
+                  <p class="ra-ai-note" id="ra-ai-note">Privacy: only a compact summary of the analyzer results (repository facts, file names, README intro and up to 16 selected findings) plus your question is sent to Groq Cloud when you ask. Full source files are not uploaded, repository code is never executed, and source files are never modified.</p>
                 </article>
               </div>
             </div>
@@ -545,7 +589,7 @@
 
       <div class="footer-note">
         <p class="footer-title">Simple by design</p>
-        <p>Built with plain HTML, CSS and JavaScript. No account, no paid services and no AI API.</p>
+        <p>Built with plain HTML, CSS and JavaScript. No account required; the deterministic analyzer works without AI. The optional AI Assistant uses your own Groq API key through the included local backend.</p>
       </div>
     </div>
 

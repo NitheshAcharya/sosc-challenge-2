@@ -314,7 +314,7 @@
         `Checked ${formatNumber(report.todo ? report.todo.scannedCount : 0)} source file(s) for TODO/FIXME markers`
       );
     }
-    parts.push("AI explanations: off — findings are deterministic and repository content is never uploaded to an AI service");
+    parts.push("AI explanations: off by default - findings are deterministic; only the optional AI Repository Assistant sends a compact summary of these results to Groq Cloud when you click Ask");
     setText(elements.coverageSummary, `${parts.join(". ")}.`);
 
     /* Tools actually executed (built-in browser analyzers only). */
