@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Learn Git vocabulary and everyday workflow one visual step at a time with beginner-friendly examples.">
+  <meta name="theme-color" content="#137a4b">
+  <title>Git Learning Guide | OpenSource Buddy</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="git-guide/guide.js" defer></script>
+  <script src="git-guide/simulator.js" defer></script>
+  <script src="git-guide/practice.js" defer></script>
+  <script src="script.js" defer></script>
+</head>
+<body data-page="git-learning-guide">
+<a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <!-- ============ Header / Navigation ============ -->
+  <header class="site-header" id="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html" aria-label="OpenSource Buddy home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8.5 7 3.5 12l5 5"/>
+            <path d="M15.5 7l5 5-5 5"/>
+            <path d="M13.5 5.5 10.5 18.5"/>
+          </svg>
+        </span>
+        <span class="brand-name">OpenSource <span>Buddy</span></span>
+      </a>
+
+      <button class="nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-navigation" aria-label="Open navigation menu">
+        <span class="nav-toggle-bar" aria-hidden="true"></span>
+        <span class="nav-toggle-bar" aria-hidden="true"></span>
+        <span class="nav-toggle-bar" aria-hidden="true"></span>
+      </button>
+
+      <nav class="site-nav" id="primary-navigation" aria-label="Primary navigation">
+        <ul class="nav-list">
+          <li><a class="nav-link" href="index.html" data-nav-page="home">Home</a></li>
+          <li><a class="nav-link" href="git-visualizer.html" data-nav-page="git-visualizer">Git Visualizer</a></li>
+          <li><a class="nav-link" href="repository-analyzer.html" data-nav-page="repository-analyzer">Repository Analyzer</a></li>
+          <li><a class="nav-link is-active" href="git-learning-guide.html" data-nav-page="git-learning-guide" aria-current="page">Git Learning Guide</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- ============ Git Learning Guide ============ -->
+    <section class="lg-section" id="git-learning-guide" aria-labelledby="git-learning-guide-title">
+      <div class="container">
+        <div class="visualizer-heading lg-heading" data-reveal>
+          <div>
+            <p class="section-kicker">Tool 03 &middot; Git Learning Guide</p>
+            <h2 id="git-learning-guide-title">Learn Git, then practise it in a safe terminal</h2>
+            <p>Start with ten short visual lessons that explain everyday Git commands in plain English. Then type commands in the practice terminal, see how the simulated repository changes, and build confidence through guided exercises &mdash; all without running Git on your computer.</p>
+          </div>
+          <p class="safe-badge">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5.2c0 4.2 2.8 7.8 7 9.8 4.2-2 7-5.6 7-9.8V6l-7-3Z"/><path d="m9 12 2.1 2.1L15.2 10"/></svg>
+            10 lessons &middot; 30 exercises &middot; simulated only
+          </p>
+        </div>
+
+        <!-- Progress overview -->
+        <section class="lg-progress-dashboard" id="lg-progress-dashboard" aria-labelledby="lg-progress-title" data-reveal>
+          <div class="lg-progress-intro">
+            <p class="section-kicker">Your progress</p>
+            <h3 id="lg-progress-title">Learn it, then prove it in the terminal</h3>
+            <p class="lg-progress-copy">Finish a visual lesson and complete its practice exercises. Your progress is saved in this browser.</p>
+          </div>
+          <div class="lg-progress-stats">
+            <div class="lg-stat">
+              <strong id="lg-stat-lessons">0 / 10</strong>
+              <span>Lessons complete</span>
+            </div>
+            <div class="lg-stat">
+              <strong id="lg-stat-exercises">0 / 30</strong>
+              <span>Exercises complete</span>
+            </div>
+            <div class="lg-stat">
+              <strong id="lg-stat-attempts">0</strong>
+              <span>Correct attempts</span>
+            </div>
+          </div>
+          <div class="lg-overall-progress">
+            <div class="lg-overall-track" id="lg-overall-progress" role="progressbar" aria-label="Overall learning progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <span class="lg-overall-fill" id="lg-overall-progress-fill" style="width: 0%"></span>
+            </div>
+            <p class="lg-progress-message" id="lg-progress-message">Start with your first visual lesson or jump straight into a beginner exercise.</p>
+          </div>
+        </section>
+
+        <!-- Command selector -->
+        <div class="lg-picker-wrap" data-reveal>
+          <div class="lg-picker-head">
+            <p class="detail-label">Choose a command</p>
+            <p class="lg-picker-hint">Tap a lesson to switch &middot; 10 commands</p>
+          </div>
+          <div class="lg-tabs" id="lg-tabs" role="tablist" aria-label="Git command lessons">
+            <button class="lg-tab is-active" id="lg-tab-init" type="button" role="tab" aria-selected="true" aria-controls="lg-panel" tabindex="0" data-lesson="init">
+              <span class="lg-tab-number" aria-hidden="true">01</span>
+              <span class="lg-tab-text"><code>git init</code><span class="lg-tab-label">Start a repository</span></span>
+            </button>
+            <button class="lg-tab" id="lg-tab-status" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="status">
+              <span class="lg-tab-number" aria-hidden="true">02</span>
+              <span class="lg-tab-text"><code>git status</code><span class="lg-tab-label">Check changes</span></span>
+            </button>
+            <button class="lg-tab" id="lg-tab-add" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="add">
+              <span class="lg-tab-number" aria-hidden="true">03</span>
+              <span class="lg-tab-text"><code>git add</code><span class="lg-tab-label">Stage a change</span></span>
+            </button>
+            <button class="lg-tab" id="lg-tab-commit" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="commit">
+              <span class="lg-tab-number" aria-hidden="true">04</span>
+              <span class="lg-tab-text"><code>git commit</code><span class="lg-tab-label">Save a snapshot</span></span>
+            </button>
+            <button class="lg-tab" id="lg-tab-push" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="push">
+              <span class="lg-tab-number" aria-hidden="true">05</span>
+              <span class="lg-tab-text"><code>git push</code><span class="lg-tab-label">Upload commits</span></span>
+            </button>
+            <button class="lg-tab" id="lg-tab-pull" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="pull">
+              <span class="lg-tab-number" aria-hidden="true">06</span>
+              <span class="lg-tab-text"><code>git pull</code><span class="lg-tab-label">Download &amp; integrate</span></span>
+            </button>
+            <button class="lg-tab" id="lg-tab-clone" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="clone">
+              <span class="lg-tab-number" aria-hidden="true">07</span>
+              <span class="lg-tab-text"><code>git clone</code><span class="lg-tab-label">Copy a repository</span></span>
+            </button>
+            <button class="lg-tab" id="lg-tab-branch" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="branch">
+              <span class="lg-tab-number" aria-hidden="true">08</span>
+              <span class="lg-tab-text"><code>git branch</code><span class="lg-tab-label">Create a branch</span></span>
+            </button>
+            <button class="lg-tab" id="lg-tab-merge" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="merge">
+              <span class="lg-tab-number" aria-hidden="true">09</span>
+              <span class="lg-tab-text"><code>git merge</code><span class="lg-tab-label">Combine work</span></span>
+            </button>
+            <button class="lg-tab" id="lg-tab-log" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="log">
+              <span class="lg-tab-number" aria-hidden="true">10</span>
+              <span class="lg-tab-text"><code>git log</code><span class="lg-tab-label">View history</span></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Interactive lesson workspace -->
+        <div class="lg-workspace" id="lg-panel" role="tabpanel" aria-labelledby="lg-tab-init" data-lesson="init" data-step="0" data-phase="before" data-playing="false" data-reveal>
+          <header class="lg-lesson-head">
+            <div class="lg-lesson-top">
+              <span class="lg-lesson-index" id="lg-lesson-index">Lesson 01 / 10</span>
+              <span class="lg-lesson-category" id="lg-lesson-category">Setup</span>
+            </div>
+            <h3 id="lg-command-name">git init</h3>
+            <p class="detail-label lg-meaning-label">What it means</p>
+            <p class="lg-summary" id="lg-summary">Turns an ordinary project folder into a Git repository. Your files stay where they are, and Git adds a hidden .git folder so it can start tracking changes.</p>
+            <div class="lg-syntax-row">
+              <span class="detail-label">Syntax</span>
+              <code class="lg-syntax-code" id="lg-syntax">git init [folder-name]</code>
+              <span class="lg-syntax-note" id="lg-syntax-note">Run it inside your project folder, or pass a folder name to create a new one.</span>
+            </div>
+          </header>
+
+          <div class="lg-lesson-notes" aria-label="Lesson notes">
+            <article class="lg-note-card">
+              <h4 class="detail-label">Why it's needed</h4>
+              <p id="lg-why-needed">Git cannot track or save changes until it knows which folder is the project. Initializing creates the hidden .git database that stores the project's history.</p>
+            </article>
+            <article class="lg-note-card">
+              <h4 class="detail-label">When to use it</h4>
+              <p id="lg-when-needed">Use git init once when you start a brand-new project and want Git to begin tracking it. Do not run it again for every change.</p>
+            </article>
+            <article class="lg-note-card">
+              <h4 class="detail-label">Expected terminal output</h4>
+              <pre class="lg-expected-output"><code id="lg-expected-output">Initialized empty Git repository in /home/learner/my-project/.git/</code></pre>
+            </article>
+            <article class="lg-note-card lg-note-card--task">
+              <h4 class="detail-label">Small practice task</h4>
+              <p id="lg-practice-task">Initialize Git inside the my-project folder.</p>
+              <button class="lg-inline-btn" id="lg-practice-jump" type="button">
+                Try it in the terminal
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+              </button>
+            </article>
+          </div>
+
+          <div class="lg-stage">
+            <div class="lg-stage-top">
+              <div class="lg-step-copy">
+                <div class="lg-step-meta">
+                  <span class="lg-phase is-before" id="lg-phase">Before</span>
+                  <span class="lg-step-counter" id="lg-step-counter">Step 1 of 3</span>
+                </div>
+                <h4 id="lg-step-title">Before: an ordinary folder</h4>
+                <p id="lg-step-description">index.html lives in a plain folder. There is no .git folder, so Git does not know this project exists yet.</p>
+              </div>
+              <div class="lg-terminal" aria-hidden="true">
+                <span class="lg-prompt">$</span>
+                <code id="lg-terminal-command">git init</code>
+              </div>
+            </div>
+
+            <div class="lg-progress">
+              <div class="lg-progress-track" id="lg-progress-track" role="progressbar" aria-label="Lesson progress" aria-valuemin="1" aria-valuemax="3" aria-valuenow="1" aria-valuetext="Step 1 of 3: Before: an ordinary folder">
+                <span class="lg-progress-fill" id="lg-progress-fill" style="width: 33.333%"></span>
+              </div>
+              <div class="lg-step-dots" id="lg-step-dots">
+                <button class="lg-dot is-current" type="button" aria-label="Step 1 of 3: Before: an ordinary folder" aria-current="step">1</button>
+                <button class="lg-dot" type="button" aria-label="Step 2 of 3: Git creates the hidden .git folder">2</button>
+                <button class="lg-dot" type="button" aria-label="Step 3 of 3: After: Git is ready to track this folder">3</button>
+              </div>
+            </div>
+
+            <p class="lg-callout is-muted" id="lg-callout">No .git folder yet &mdash; this is just a normal folder.</p>
+
+            <!-- Consistent four-area repository diagram -->
+            <div class="lg-diagram" id="lg-diagram" data-lesson="init" data-phase="before" aria-label="Git areas: Working Directory, Staging Area, Local Repository and Remote Repository">
+              <article class="lg-area is-active" data-area="working">
+                <header class="lg-area-head">
+                  <span class="lg-area-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7.5Z"/></svg>
+                  </span>
+                  <div>
+                    <h4>Working Directory</h4>
+                    <p class="lg-area-subtitle">Where you edit your files</p>
+                  </div>
+                </header>
+                <div class="lg-area-meta" id="lg-working-meta"></div>
+                <ul class="lg-area-items" id="lg-working-items">
+                  <li class="lg-chip lg-chip--file lg-chip--not-tracked">
+                    <span class="lg-chip-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5h7l4 4v13H7Z"/><path d="M14 3.5v4h4"/></svg></span>
+                    <span class="lg-chip-text"><code class="lg-chip-name">index.html</code></span>
+                    <span class="lg-status lg-status--not-tracked">not tracked</span>
+                  </li>
+                </ul>
+              </article>
+
+              <div class="lg-connector" data-connector="0" aria-hidden="true">
+                <span class="lg-connector-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+                </span>
+              </div>
+
+              <article class="lg-area" data-area="staging">
+                <header class="lg-area-head">
+                  <span class="lg-area-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5 12 4l8 3.5-8 3.5-8-3.5Z"/><path d="m4 12 8 3.5 8-3.5"/><path d="m4 16.5 8 3.5 8-3.5"/></svg>
+                  </span>
+                  <div>
+                    <h4>Staging Area</h4>
+                    <p class="lg-area-subtitle">Changes ready to commit</p>
+                  </div>
+                </header>
+                <ul class="lg-area-items" id="lg-staging-items">
+                  <li class="lg-empty">Nothing staged yet.</li>
+                </ul>
+              </article>
+
+              <div class="lg-connector" data-connector="1" aria-hidden="true">
+                <span class="lg-connector-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+                </span>
+              </div>
+
+              <article class="lg-area" data-area="local">
+                <header class="lg-area-head">
+                  <span class="lg-area-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
+                  </span>
+                  <div>
+                    <h4>Local Repository</h4>
+                    <p class="lg-area-subtitle">Your saved history</p>
+                  </div>
+                </header>
+                <div class="lg-area-meta" id="lg-local-meta"></div>
+                <ul class="lg-area-items" id="lg-local-items">
+                  <li class="lg-empty">No local repository yet.</li>
+                </ul>
+              </article>
+
+              <div class="lg-connector" data-connector="2" aria-hidden="true">
+                <span class="lg-connector-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+                </span>
+              </div>
+
+              <article class="lg-area" data-area="remote">
+                <header class="lg-area-head">
+                  <span class="lg-area-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18.5h10.2a3.8 3.8 0 0 0 .6-7.55A5.6 5.6 0 0 0 7.1 9.4 4.6 4.6 0 0 0 7 18.5Z"/></svg>
+                  </span>
+                  <div>
+                    <h4>Remote Repository</h4>
+                    <p class="lg-area-subtitle">The shared copy on GitHub</p>
+                  </div>
+                </header>
+                <div class="lg-area-meta" id="lg-remote-meta"></div>
+                <ul class="lg-area-items" id="lg-remote-items">
+                  <li class="lg-empty">No remote connected yet.</li>
+                </ul>
+              </article>
+            </div>
+
+            <div class="lg-extra" id="lg-extra"></div>
+
+            <div class="lg-controls">
+              <div class="lg-control-group">
+                <button class="lg-btn" id="lg-prev" type="button" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>
+                  Previous Step
+                </button>
+                <button class="lg-btn lg-btn--primary" id="lg-next" type="button">
+                  Next Step
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+                </button>
+              </div>
+              <div class="lg-control-group">
+                <button class="lg-btn" id="lg-reset" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                  Reset
+                </button>
+                <button class="lg-btn lg-btn--replay" id="lg-replay" type="button" aria-pressed="false" aria-label="Replay this lesson from the start">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5v14l11-7Z"/></svg>
+                  <span id="lg-replay-label">Replay</span>
+                </button>
+              </div>
+            </div>
+
+            <p class="sr-only" id="lg-live-region" aria-live="polite" aria-atomic="true"></p>
+          </div>
+
+          <!-- Before/After recap and explanation cards -->
+          <div class="lg-info-grid">
+            <section class="lg-states-card" aria-label="Before and after states">
+              <div class="lg-state-box lg-state-box--before is-current" id="lg-before-box">
+                <span class="lg-state-label">Before</span>
+                <p id="lg-before-text">index.html sits in a normal folder. There is no .git folder, so Git is not tracking anything yet.</p>
+              </div>
+              <div class="lg-state-arrow" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+              </div>
+              <div class="lg-state-box lg-state-box--after" id="lg-after-box">
+                <span class="lg-state-label">After</span>
+                <p id="lg-after-text">The folder is a Git repository on branch main, with a hidden .git database ready to track files.</p>
+              </div>
+            </section>
+
+            <section class="lg-info-card">
+              <h4 class="detail-label">Why the change happened</h4>
+              <p class="lg-why-text" id="lg-why-text">Before Git can track anything, the folder needs to be initialised as a repository.</p>
+            </section>
+
+            <section class="lg-info-card">
+              <h4 class="detail-label">Practical example</h4>
+              <pre class="lg-example-code"><code id="lg-example">mkdir my-project
+cd my-project
+git init</code></pre>
+              <p class="lg-example-note" id="lg-example-note">Run these once in a new project folder. Git replies 'Initialized empty Git repository' and creates the hidden .git folder.</p>
+            </section>
+
+            <section class="lg-info-card">
+              <h4 class="detail-label">Common mistakes</h4>
+              <ul class="lg-mistakes-list" id="lg-mistakes-list">
+                <li>Running git init inside an already-tracked parent folder by mistake &mdash; run git status first to check where you are.</li>
+                <li>Deleting the hidden .git folder &mdash; that removes the project's entire local history.</li>
+                <li>Expecting git init to save your files. It only sets up tracking; you still need git add and git commit.</li>
+              </ul>
+            </section>
+          </div>
+        </div>
+
+        <!-- ============ Practice lab ============ -->
+        <section class="lgp-section" id="lg-practice" aria-labelledby="lgp-practice-title" data-reveal>
+          <div class="lgp-head">
+            <div class="lgp-head-copy">
+              <p class="section-kicker">Practice terminal</p>
+              <h3 id="lgp-practice-title">Type Git commands in a safe, simulated terminal</h3>
+              <p>Pick a level, read the task beside the terminal, and type your commands. The simulated repository updates from the real state of the practice repo after every command &mdash; nothing runs on your computer.</p>
+            </div>
+            <div class="lgp-levels" id="lgp-levels" role="tablist" aria-label="Difficulty level">
+              <button class="lgp-level is-active" type="button" role="tab" aria-selected="true" data-level="beginner" id="lgp-level-beginner">Beginner</button>
+              <button class="lgp-level" type="button" role="tab" aria-selected="false" data-level="practice" id="lgp-level-practice" tabindex="-1">Practice</button>
+              <button class="lgp-level" type="button" role="tab" aria-selected="false" data-level="challenge" id="lgp-level-challenge" tabindex="-1">Challenge</button>
+            </div>
+          </div>
+          <p class="lgp-level-note" id="lgp-level-note">Beginner: every step is guided with three hints and the exact command is shown in the last hint.</p>
+
+          <div class="lgp-lab">
+            <aside class="lgp-brief" aria-label="Exercise instructions">
+              <div class="lgp-brief-top">
+                <span class="lgp-badge" id="lgp-exercise-badge">Beginner &middot; 1 / 10</span>
+                <span class="lgp-exercise-progress" id="lgp-exercise-progress">0 of 10 done</span>
+              </div>
+              <h4 class="lgp-exercise-title" id="lgp-exercise-title">Initialize a repository</h4>
+              <p class="lgp-exercise-command">Practice command: <code id="lgp-exercise-command">git init</code></p>
+
+              <div class="lgp-block">
+                <p class="lgp-block-label">Task</p>
+                <p class="lgp-exercise-task" id="lgp-exercise-task">Turn this ordinary folder into a Git repository.</p>
+              </div>
+              <div class="lgp-block">
+                <p class="lgp-block-label">Starting state</p>
+                <p class="lgp-exercise-start" id="lgp-exercise-start">my-project contains index.html. Git is not initialized.</p>
+              </div>
+              <div class="lgp-block">
+                <p class="lgp-block-label">Expected result</p>
+                <p class="lgp-exercise-expected" id="lgp-exercise-expected">Git reports an empty repository on branch main, and index.html becomes an untracked file.</p>
+              </div>
+
+              <div class="lgp-feedback is-idle" id="lgp-feedback" role="status" aria-live="polite">
+                <p class="lgp-feedback-title" id="lgp-feedback-title">Waiting for your first command</p>
+                <p class="lgp-feedback-text" id="lgp-feedback-text">Read the task, then type a command in the terminal and press Enter or click Run.</p>
+              </div>
+
+              <div class="lgp-hints" id="lgp-hints" hidden>
+                <p class="lgp-block-label">Hints</p>
+                <ul class="lgp-hint-list" id="lgp-hint-list"></ul>
+              </div>
+
+              <div class="lgp-brief-actions">
+                <button class="lgp-btn lgp-btn--hint" id="lgp-hint-btn" type="button">Show hint</button>
+                <button class="lgp-btn" id="lgp-exercise-reset" type="button">Reset exercise</button>
+                <button class="lgp-btn lgp-btn--primary" id="lgp-next-exercise" type="button" disabled>Next exercise</button>
+              </div>
+
+              <div class="lgp-exercise-nav-wrap">
+                <p class="lgp-block-label">Exercises in this level</p>
+                <div class="lgp-exercise-nav" id="lgp-exercise-list" aria-label="Exercises in the selected level"></div>
+              </div>
+            </aside>
+
+            <div class="lgp-terminal-col">
+              <div class="lgp-term" id="lgp-terminal" aria-label="Simulated Git terminal">
+                <div class="lgp-term-bar">
+                  <span class="lgp-term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="lgp-term-title">practice-terminal &mdash; simulated Git, no real commands run</span>
+                  <span class="lgp-term-session">safe mode</span>
+                </div>
+                <div class="lgp-term-output" id="lgp-term-output" role="log" aria-live="polite" aria-label="Terminal output" tabindex="0"></div>
+                <form class="lgp-term-form" id="lgp-term-form" autocomplete="off" novalidate>
+                  <label class="sr-only" for="lgp-term-input">Git command</label>
+                  <span class="lgp-term-prompt" id="lgp-term-prompt" aria-hidden="true">learner@buddy:~/projects/my-project$</span>
+                  <input class="lgp-term-input" id="lgp-term-input" name="command" type="text" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="Type a git command, e.g. git status" aria-describedby="lgp-term-help">
+                  <button class="lgp-term-run" id="lgp-term-run" type="submit">Run</button>
+                </form>
+                <p class="lgp-term-help" id="lgp-term-help">Press Enter or click Run. Use the up and down arrow keys to browse earlier commands.</p>
+                <div class="lgp-term-toolbar">
+                  <button class="lgp-term-tool" id="lgp-term-clear" type="button">Clear screen</button>
+                  <button class="lgp-term-tool" id="lgp-term-reset" type="button">Reset simulation</button>
+                  <span class="lgp-term-status" id="lgp-term-status">Simulator ready</span>
+                </div>
+              </div>
+
+              <section class="lgp-state-card" aria-labelledby="lgp-state-title">
+                <div class="lgp-state-head">
+                  <h4 id="lgp-state-title">Simulated repository</h4>
+                  <code class="lgp-state-cwd" id="lgp-state-cwd">~/projects/my-project</code>
+                </div>
+                <div class="lgp-state-grid">
+                  <div class="lgp-state-item">
+                    <p class="lgp-state-label">Repository</p>
+                    <p class="lgp-state-value" id="lgp-state-repo">Not initialized</p>
+                  </div>
+                  <div class="lgp-state-item">
+                    <p class="lgp-state-label">Branch</p>
+                    <p class="lgp-state-value" id="lgp-state-branch">No repository yet</p>
+                  </div>
+                  <div class="lgp-state-item">
+                    <p class="lgp-state-label">Working Directory</p>
+                    <ul class="lgp-state-list" id="lgp-state-working"></ul>
+                  </div>
+                  <div class="lgp-state-item">
+                    <p class="lgp-state-label">Staging Area</p>
+                    <ul class="lgp-state-list" id="lgp-state-staged"></ul>
+                  </div>
+                  <div class="lgp-state-item">
+                    <p class="lgp-state-label">Local commits</p>
+                    <ul class="lgp-state-list" id="lgp-state-commits"></ul>
+                  </div>
+                  <div class="lgp-state-item">
+                    <p class="lgp-state-label">Remote (origin)</p>
+                    <ul class="lgp-state-list" id="lgp-state-remote"></ul>
+                  </div>
+                </div>
+              </section>
+
+              <section class="lgp-history" aria-labelledby="lgp-history-title">
+                <div class="lgp-history-head">
+                  <h4 id="lgp-history-title">Command history</h4>
+                  <button class="lgp-link-btn" id="lgp-history-clear" type="button">Clear history</button>
+                </div>
+                <ol class="lgp-history-list" id="lgp-history-list">
+                  <li class="lgp-history-empty">Commands you run appear here. Click a previous command to put it back in the input.</li>
+                </ol>
+              </section>
+            </div>
+          </div>
+
+          <p class="sr-only" id="lgp-live-region" aria-live="polite" aria-atomic="true"></p>
+        </section>
+
+        <!-- ============ Command summary ============ -->
+        <section class="lgp-summary-section" id="lg-command-summary" aria-labelledby="lgp-summary-title" data-reveal>
+          <div class="lgp-summary-head">
+            <p class="section-kicker">Command summary</p>
+            <h3 id="lgp-summary-title">Commands you have practised</h3>
+            <p>All ten commands from the lessons, with the number of times you typed them successfully and how many of their three exercises you have completed.</p>
+          </div>
+          <ul class="lgp-summary-grid" id="lgp-summary-list"></ul>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ Footer ============ -->
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <a class="brand brand--footer" href="index.html" aria-label="OpenSource Buddy home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8.5 7 3.5 12l5 5"/>
+              <path d="M15.5 7l5 5-5 5"/>
+              <path d="M13.5 5.5 10.5 18.5"/>
+            </svg>
+          </span>
+          <span class="brand-name">OpenSource <span>Buddy</span></span>
+        </a>
+        <p>Open source is for everyone. OpenSource Buddy makes the first step a little smaller.</p>
+      </div>
+
+      <nav class="footer-nav" aria-label="Footer navigation">
+        <p class="footer-title">Explore</p>
+        <ul>
+          <li><a href="index.html">Home</a></li>
+          <li><a href="git-visualizer.html">Git Visualizer</a></li>
+          <li><a href="repository-analyzer.html">Repository Analyzer</a></li>
+          <li><a href="git-learning-guide.html">Git Learning Guide</a></li>
+        </ul>
+      </nav>
+
+      <div class="footer-note">
+        <p class="footer-title">Simple by design</p>
+        <p>Built with plain HTML, CSS and JavaScript. No account, no paid services and no AI API.</p>
+      </div>
+    </div>
+
+    <div class="container footer-bottom">
+      <p>&copy; <span id="current-year">2026</span> OpenSource Buddy. Built for future contributors.</p>
+      <a class="back-to-top" href="#main-content">
+        Back to top
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>
+      </a>
+    </div>
+  </footer>
+</body>
+</html>

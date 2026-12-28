@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Learn Git by watching it happen. Pick an everyday Git command and see files and commits move between the working directory, staging area, local repository and remote in a safe animation.">
+  <meta name="theme-color" content="#137a4b">
+  <title>Git Command Visualizer | OpenSource Buddy</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="git-visualizer/commands.js" defer></script>
+  <script src="git-visualizer/visualizer.js" defer></script>
+  <script src="script.js" defer></script>
+</head>
+<body data-page="git-visualizer">
+<a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <!-- ============ Header / Navigation ============ -->
+  <header class="site-header" id="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html" aria-label="OpenSource Buddy home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8.5 7 3.5 12l5 5"/>
+            <path d="M15.5 7l5 5-5 5"/>
+            <path d="M13.5 5.5 10.5 18.5"/>
+          </svg>
+        </span>
+        <span class="brand-name">OpenSource <span>Buddy</span></span>
+      </a>
+
+      <button class="nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-navigation" aria-label="Open navigation menu">
+        <span class="nav-toggle-bar" aria-hidden="true"></span>
+        <span class="nav-toggle-bar" aria-hidden="true"></span>
+        <span class="nav-toggle-bar" aria-hidden="true"></span>
+      </button>
+
+      <nav class="site-nav" id="primary-navigation" aria-label="Primary navigation">
+        <ul class="nav-list">
+          <li><a class="nav-link" href="index.html" data-nav-page="home">Home</a></li>
+          <li><a class="nav-link is-active" href="git-visualizer.html" data-nav-page="git-visualizer" aria-current="page">Git Visualizer</a></li>
+          <li><a class="nav-link" href="repository-analyzer.html" data-nav-page="repository-analyzer">Repository Analyzer</a></li>
+          <li><a class="nav-link" href="git-learning-guide.html" data-nav-page="git-learning-guide">Git Learning Guide</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- ============ Git Command Visualizer ============ -->
+    <section class="git-visualizer-section" id="git-visualizer" aria-labelledby="git-visualizer-title">
+      <div class="container">
+        <div class="visualizer-heading" data-reveal>
+          <div>
+            <p class="section-kicker">Tool 01 &middot; Interactive Git animations</p>
+            <h2 id="git-visualizer-title">Learn Git by watching it happen</h2>
+            <p>Pick a command, then press <strong>Play Animation</strong> or move through it step by step. You will see files and saved versions travel between Git&rsquo;s four areas. It is a safe simulation &mdash; no real Git commands are run.</p>
+          </div>
+          <p class="safe-badge">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5.2c0 4.2 2.8 7.8 7 9.8 4.2-2 7-5.6 7-9.8V6l-7-3Z"/><path d="m9 12 2.1 2.1L15.2 10"/></svg>
+            Safe visual simulation
+          </p>
+        </div>
+
+        <div class="git-simulator" id="git-simulator">
+          <!-- Command picker -->
+          <div class="simulator-toolbar">
+            <div class="command-picker">
+              <label for="git-command-select">Choose a Git command</label>
+              <div class="select-wrap">
+                <select id="git-command-select">
+                  <option value="init" selected>git init</option>
+                  <option value="status">git status</option>
+                  <option value="add">git add</option>
+                  <option value="commit">git commit</option>
+                  <option value="push">git push</option>
+                  <option value="pull">git pull</option>
+                  <option value="clone">git clone</option>
+                  <option value="branch">git branch</option>
+                  <option value="merge">git merge</option>
+                  <option value="log">git log</option>
+                </select>
+                <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </div>
+            </div>
+            <p class="toolbar-hint">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>
+              Pick a command, then press Play Animation or step through it yourself.
+            </p>
+          </div>
+
+          <!-- Selected command + beginner lesson cards -->
+          <div class="command-details">
+            <div class="command-heading-row">
+              <span class="command-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 2.5 2.5L7 14"/><path d="M12.5 14H17"/></svg>
+              </span>
+              <div class="command-title-block">
+                <h3 id="git-command-heading">git init</h3>
+                <span class="command-badge" id="git-command-badge">Start a project</span>
+              </div>
+              <p class="syntax-line">
+                <span class="detail-label">Type this</span>
+                <code id="git-command-syntax">git init</code>
+              </p>
+            </div>
+
+            <div class="lesson-grid">
+              <article class="lesson-card lesson-card--meaning">
+                <span class="lesson-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.3a2.7 2.7 0 1 1 3.9 2.4c-.8.4-1.3.9-1.3 1.8"/><path d="M12 16.8h.01"/></svg>
+                </span>
+                <div>
+                  <p class="detail-label">What it means</p>
+                  <p class="command-summary" id="git-command-summary">Starts keeping track of a project folder with Git.</p>
+                </div>
+              </article>
+
+              <article class="lesson-card">
+                <span class="lesson-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3"/><path d="M12 18v3"/><path d="M4.2 7.5l2.6 1.5"/><path d="M17.2 15l2.6 1.5"/><path d="M4.2 16.5l2.6-1.5"/><path d="M17.2 9l2.6-1.5"/><circle cx="12" cy="12" r="3.2"/></svg>
+                </span>
+                <div>
+                  <p class="detail-label">Why we use it</p>
+                  <p class="lesson-text" id="git-command-why">So Git can remember changes and save versions of your files from now on.</p>
+                </div>
+              </article>
+
+              <article class="lesson-card">
+                <span class="lesson-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>
+                </span>
+                <div>
+                  <p class="detail-label">When to use it</p>
+                  <p class="lesson-text" id="git-command-when">Once, at the beginning of a new project folder.</p>
+                </div>
+              </article>
+
+              <article class="lesson-card lesson-card--life">
+                <span class="lesson-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5 12 4l8 7.5"/><path d="M6 10v9h12v-9"/><path d="M10 19v-5h4v5"/></svg>
+                </span>
+                <div>
+                  <p class="detail-label">Real-life example</p>
+                  <p class="lesson-text" id="git-command-reallife">Like opening a brand-new notebook for a project.</p>
+                </div>
+              </article>
+            </div>
+
+            <div class="example-card">
+              <div class="example-head">
+                <span class="detail-label">Example in the terminal</span>
+                <span class="example-tag">Safe example</span>
+              </div>
+              <pre class="example-code"><code id="git-command-example">git init</code></pre>
+              <p class="example-note" id="git-command-example-note">Run this once inside a new project folder.</p>
+            </div>
+          </div>
+
+          <!-- Four-area visual workspace + controls -->
+          <div class="flow-panel">
+            <div class="workspace-head">
+              <div class="flow-step-copy">
+                <p class="detail-label">Watch what happens</p>
+                <h3 id="git-flow-title">Before: just a folder on your computer</h3>
+                <p id="git-flow-description">index.html is sitting in a normal folder. Git is not watching this folder yet.</p>
+              </div>
+              <p class="change-callout" id="git-flow-change">
+                <span class="change-callout-label">What changed</span>
+                <span id="git-flow-change-text">Nothing yet. Press Next Step or Play Animation to begin.</span>
+              </p>
+            </div>
+
+            <div class="git-flow" id="git-flow" aria-label="Git areas: Working Directory, Staging Area, Local Repository, and Remote Repository">
+              <article class="area-card is-active" data-area="working">
+                <header class="area-head">
+                  <span class="area-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7.5Z"/></svg>
+                  </span>
+                  <div>
+                    <h4>Working Directory</h4>
+                    <p class="area-subtitle">Where you edit your files</p>
+                  </div>
+                </header>
+                <div class="area-meta" id="git-working-meta"></div>
+                <ul class="area-items" id="git-working-items">
+                  <li class="file-chip" data-item-key="working:file:index.html"><span class="file-name">index.html</span><span class="file-status file-status--not-tracked">not tracked</span></li>
+                </ul>
+              </article>
+
+              <div class="flow-connector" data-connector="0" aria-hidden="true">
+                <span class="flow-connector-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+                </span>
+              </div>
+
+              <article class="area-card" data-area="staging">
+                <header class="area-head">
+                  <span class="area-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5 12 4l8 3.5-8 3.5-8-3.5Z"/><path d="m4 12 8 3.5 8-3.5"/><path d="m4 16.5 8 3.5 8-3.5"/></svg>
+                  </span>
+                  <div>
+                    <h4>Staging Area</h4>
+                    <p class="area-subtitle">Changes ready for your next save</p>
+                  </div>
+                </header>
+                <div class="area-meta" id="git-staging-meta"></div>
+                <ul class="area-items" id="git-staging-items">
+                  <li class="area-empty">Nothing here yet.</li>
+                </ul>
+              </article>
+
+              <div class="flow-connector" data-connector="1" aria-hidden="true">
+                <span class="flow-connector-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+                </span>
+              </div>
+
+              <article class="area-card is-active" data-area="local">
+                <header class="area-head">
+                  <span class="area-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2.5 19h19"/></svg>
+                  </span>
+                  <div>
+                    <h4>Local Repository</h4>
+                    <p class="area-subtitle">Your saved history on this computer</p>
+                  </div>
+                </header>
+                <div class="area-meta" id="git-local-meta"></div>
+                <ul class="area-items" id="git-local-items">
+                  <li class="area-empty">No local project yet.</li>
+                </ul>
+              </article>
+
+              <div class="flow-connector" data-connector="2" aria-hidden="true">
+                <span class="flow-connector-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+                </span>
+              </div>
+
+              <article class="area-card" data-area="remote">
+                <header class="area-head">
+                  <span class="area-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18.5h10.2a3.8 3.8 0 0 0 .6-7.55A5.6 5.6 0 0 0 7.1 9.4 4.6 4.6 0 0 0 7 18.5Z"/></svg>
+                  </span>
+                  <div>
+                    <h4>Remote Repository</h4>
+                    <p class="area-subtitle">Your shared copy on GitHub</p>
+                  </div>
+                </header>
+                <div class="area-meta" id="git-remote-meta"></div>
+                <ul class="area-items" id="git-remote-items">
+                  <li class="area-empty">Not connected yet.</li>
+                </ul>
+              </article>
+
+              <div class="git-animation-layer" id="git-animation-layer" aria-hidden="true"></div>
+            </div>
+
+            <div class="workspace-extras">
+              <div class="status-report" id="git-status-report" hidden></div>
+              <div class="branch-panel" id="git-branch-panel" hidden></div>
+              <div class="timeline-panel" id="git-timeline-panel" hidden></div>
+            </div>
+
+            <p class="flow-note">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>
+              <span><strong>Simplified picture:</strong> in real Git, one change can be in more than one place at a time. Here we show each item where it is active so it is easy to follow.</span>
+            </p>
+
+            <div class="simulator-controls">
+              <div class="progress-row">
+                <div class="step-status">
+                  <span class="step-counter" id="git-step-counter">Step 1 of 2</span>
+                  <div class="step-progress" aria-hidden="true">
+                    <span class="step-progress-fill" id="git-step-progress-fill"></span>
+                  </div>
+                  <div class="step-dots" id="git-step-dots" aria-hidden="true">
+                    <span class="step-dot is-current"></span>
+                    <span class="step-dot"></span>
+                  </div>
+                </div>
+                <p class="playback-status" id="git-playback-status" role="status">Ready to watch</p>
+              </div>
+
+              <div class="playback-controls" role="group" aria-label="Animation playback controls">
+                <button class="sim-button sim-button--primary" id="git-play" type="button" title="Play the animation from this step">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5L8 5.5Z"/></svg>
+                  Play Animation
+                </button>
+                <button class="sim-button" id="git-pause" type="button" title="Pause the animation" disabled>
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="5.5" width="3.4" height="13" rx="1"/><rect x="13.6" y="5.5" width="3.4" height="13" rx="1"/></svg>
+                  Pause
+                </button>
+                <button class="sim-button" id="git-replay" type="button" title="Play the animation again from the start">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5"/><path d="M4 4v4.5h4.5"/></svg>
+                  Replay
+                </button>
+                <label class="speed-control" for="git-speed">
+                  <span>Animation speed</span>
+                  <select id="git-speed">
+                    <option value="0.5">Slow (0.5x)</option>
+                    <option value="1" selected>Normal (1x)</option>
+                    <option value="1.5">Fast (1.5x)</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="control-buttons" role="group" aria-label="Step controls">
+                <button class="sim-button" id="git-prev" type="button" title="Go back one step" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>
+                  Previous Step
+                </button>
+                <button class="sim-button sim-button--primary" id="git-next" type="button" title="Go to the next step">
+                  Next Step
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+                </button>
+                <button class="sim-button sim-button--reset" id="git-reset" type="button" title="Go back to the before state for this command">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                  Reset
+                </button>
+              </div>
+            </div>
+
+            <p class="sr-only" id="git-live-region" aria-live="polite" aria-atomic="true"></p>
+          </div>
+
+          <!-- Before/After recap + one common mistake -->
+          <div class="simulator-summary">
+            <div class="state-comparison" aria-label="Before and after state">
+              <article class="state-card state-card--before">
+                <span class="state-badge">Before state</span>
+                <p id="git-before-text">Your project folder has files in it, but Git is not watching the folder yet.</p>
+              </article>
+              <div class="state-arrow" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+              </div>
+              <article class="state-card state-card--after">
+                <span class="state-badge">After state</span>
+                <p id="git-after-text">The folder is now a Git project. Git has created its hidden .git memory and is ready to track changes.</p>
+              </article>
+            </div>
+
+            <article class="mistakes-card">
+              <div class="mistakes-head">
+                <span class="mistakes-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 3.5 19h17L12 4Z"/><path d="M12 10v4"/><path d="M12 16.5h.01"/></svg>
+                </span>
+                <div>
+                  <p class="detail-label">Watch out</p>
+                  <h3>One common beginner mistake</h3>
+                </div>
+              </div>
+              <ul class="mistakes-list" id="git-mistakes-list">
+                <li>Running git init again inside a folder that is already a Git project.</li>
+              </ul>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ Footer ============ -->
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <a class="brand brand--footer" href="index.html" aria-label="OpenSource Buddy home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8.5 7 3.5 12l5 5"/>
+              <path d="M15.5 7l5 5-5 5"/>
+              <path d="M13.5 5.5 10.5 18.5"/>
+            </svg>
+          </span>
+          <span class="brand-name">OpenSource <span>Buddy</span></span>
+        </a>
+        <p>Open source is for everyone. OpenSource Buddy makes the first step a little smaller.</p>
+      </div>
+
+      <nav class="footer-nav" aria-label="Footer navigation">
+        <p class="footer-title">Explore</p>
+        <ul>
+          <li><a href="index.html">Home</a></li>
+          <li><a href="git-visualizer.html">Git Visualizer</a></li>
+          <li><a href="repository-analyzer.html">Repository Analyzer</a></li>
+          <li><a href="git-learning-guide.html">Git Learning Guide</a></li>
+        </ul>
+      </nav>
+
+      <div class="footer-note">
+        <p class="footer-title">Simple by design</p>
+        <p>Built with plain HTML, CSS and JavaScript. No account, no paid services and no AI API.</p>
+      </div>
+    </div>
+
+    <div class="container footer-bottom">
+      <p>&copy; <span id="current-year">2026</span> OpenSource Buddy. Built for future contributors.</p>
+      <a class="back-to-top" href="#main-content">
+        Back to top
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>
+      </a>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Analyze a public GitHub repository or issue link with plain-English explanations, source findings and contribution opportunities.">
+  <meta name="theme-color" content="#137a4b">
+  <title>GitHub Repository Analyzer | OpenSource Buddy</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="repo-analyzer/github-api.js" defer></script>
+  <script src="repo-analyzer/file-info.js" defer></script>
+  <script src="repo-analyzer/docs-config.js" defer></script>
+  <script src="repo-analyzer/code-utils.js" defer></script>
+  <script src="repo-analyzer/static-python.js" defer></script>
+  <script src="repo-analyzer/static-javascript.js" defer></script>
+  <script src="repo-analyzer/static-html.js" defer></script>
+  <script src="repo-analyzer/static-css.js" defer></script>
+  <script src="repo-analyzer/static-cfamily.js" defer></script>
+  <script src="repo-analyzer/static-php.js" defer></script>
+  <script src="repo-analyzer/static-go.js" defer></script>
+  <script src="repo-analyzer/static-ruby.js" defer></script>
+  <script src="repo-analyzer/static-analysis.js" defer></script>
+  <script src="repo-analyzer/report.js" defer></script>
+  <script src="repo-analyzer/issue-guide.js" defer></script>
+  <script src="repo-analyzer/collect.js" defer></script>
+  <script src="repo-analyzer/markdown.js" defer></script>
+  <script src="repo-analyzer/render.js" defer></script>
+  <script src="repo-analyzer/render-issues.js" defer></script>
+  <script src="repo-analyzer/app.js" defer></script>
+  <script src="script.js" defer></script>
+</head>
+<body data-page="repository-analyzer">
+<a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <!-- ============ Header / Navigation ============ -->
+  <header class="site-header" id="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html" aria-label="OpenSource Buddy home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8.5 7 3.5 12l5 5"/>
+            <path d="M15.5 7l5 5-5 5"/>
+            <path d="M13.5 5.5 10.5 18.5"/>
+          </svg>
+        </span>
+        <span class="brand-name">OpenSource <span>Buddy</span></span>
+      </a>
+
+      <button class="nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-navigation" aria-label="Open navigation menu">
+        <span class="nav-toggle-bar" aria-hidden="true"></span>
+        <span class="nav-toggle-bar" aria-hidden="true"></span>
+        <span class="nav-toggle-bar" aria-hidden="true"></span>
+      </button>
+
+      <nav class="site-nav" id="primary-navigation" aria-label="Primary navigation">
+        <ul class="nav-list">
+          <li><a class="nav-link" href="index.html" data-nav-page="home">Home</a></li>
+          <li><a class="nav-link" href="git-visualizer.html" data-nav-page="git-visualizer">Git Visualizer</a></li>
+          <li><a class="nav-link is-active" href="repository-analyzer.html" data-nav-page="repository-analyzer" aria-current="page">Repository Analyzer</a></li>
+          <li><a class="nav-link" href="git-learning-guide.html" data-nav-page="git-learning-guide">Git Learning Guide</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- ============ GitHub Repository Analyzer ============ -->
+    <section class="issue-explainer-section" id="issue-explainer" aria-labelledby="issue-explainer-title">
+      <div class="container">
+        <div class="visualizer-heading issue-explainer-heading" data-reveal>
+          <div>
+            <p class="section-kicker">Tool 02 &middot; GitHub Repository Analyzer</p>
+            <h2 id="issue-explainer-title">Understand a GitHub repository before you contribute</h2>
+            <p>Paste a public GitHub repository or issue link. OpenSource Buddy reads GitHub&rsquo;s public API and a small sample of source files, explains the project, its files, open issues and contribution opportunities, and runs built-in static checks that report exact file names, line numbers, explanations and evidence &mdash; no AI service, no API key, and repository code is never executed.</p>
+          </div>
+          <p class="safe-badge">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5.2c0 4.2 2.8 7.8 7 9.8 4.2-2 7-5.6 7-9.8V6l-7-3Z"/><path d="m9 12 2.1 2.1L15.2 10"/></svg>
+            Public GitHub data only
+          </p>
+        </div>
+
+        <div class="issue-explainer" id="issue-explainer-app">
+          <form class="issue-form" id="issue-form" novalidate>
+            <label class="issue-form-label" for="issue-url">Public GitHub repository or issue URL</label>
+            <div class="issue-input-row">
+              <div class="issue-input-wrap">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 13.5a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2"/><path d="M13.5 10.5a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/></svg>
+                <input id="issue-url" name="issue-url" type="url" inputmode="url" placeholder="https://github.com/owner/repo" autocomplete="url" autocapitalize="off" spellcheck="false" aria-describedby="issue-url-hint issue-error" required>
+              </div>
+              <button class="issue-submit" id="issue-submit" type="submit">
+                <span class="issue-submit-spinner" aria-hidden="true"></span>
+                <svg class="issue-submit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 13.8 9l5.5 1.8-5.5 1.8L12 18l-1.8-5.4-5.5-1.8L10.2 9 12 3.5Z"/></svg>
+                <span id="issue-submit-label">Analyze Repository</span>
+              </button>
+            </div>
+            <p class="issue-url-hint" id="issue-url-hint">Examples: https://github.com/owner/repo &middot; https://github.com/owner/repo/issues/123 &middot; Public repositories only.</p>
+          </form>
+
+          <p class="issue-error" id="issue-error" role="alert" hidden></p>
+
+          <div class="issue-loading" id="issue-loading" role="status" aria-live="polite" hidden>
+            <span class="issue-loading-spinner" aria-hidden="true"></span>
+            <div>
+              <strong id="issue-loading-title">Fetching repository data from GitHub&hellip;</strong>
+              <p id="issue-loading-detail">Reading public information from the GitHub API.</p>
+            </div>
+          </div>
+
+          <div class="issue-placeholder" id="issue-placeholder">
+            <span class="issue-placeholder-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3h7.2L19 7.3v11.2A2.5 2.5 0 0 1 16.5 21h-9A2.5 2.5 0 0 1 5 18.5v-13Z"/><path d="M14.3 3.2v4.4h4.4"/><path d="M8.8 12h6.4M8.8 15.5h4.2"/></svg>
+            </span>
+            <p class="detail-label">Start here</p>
+            <h3>Paste a repository link to explore the project</h3>
+            <p>OpenSource Buddy reads GitHub&rsquo;s public data and a sample of source files to build a plain-English dashboard: project overview, expandable file explorer, README viewer, open issues, code-level static findings, TODO/FIXME markers, contribution opportunities and a repository health summary. Issue links still work too.</p>
+            <ul class="issue-placeholder-points">
+              <li>Overview and beginner-friendly explanation of the project&rsquo;s purpose</li>
+              <li>Codebase Explorer with important files, languages and README</li>
+              <li>Issues &amp; Bugs with code-level findings showing exact file, line, explanation and evidence</li>
+              <li>Confirmed findings kept separate from possible concerns, plus a Contribution Assistant</li>
+            </ul>
+          </div>
+
+          <div class="ra-results issue-results" id="issue-results" hidden>
+            <article class="ra-repo-header" aria-labelledby="ra-repo-name">
+              <div class="ra-repo-head-main">
+                <p class="detail-label">Analyzed repository</p>
+                <h3 class="ra-repo-title"><span id="ra-repo-name"></span> <span class="ra-repo-fullname" id="ra-repo-fullname"></span></h3>
+                <p class="ra-repo-description" id="ra-repo-description"></p>
+              </div>
+              <div class="ra-repo-head-side">
+                <a class="ra-link-button" id="ra-repo-link" href="repository-analyzer.html#issue-explainer" target="_blank" rel="noopener noreferrer">
+                  Open on GitHub
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
+                </a>
+                <dl class="ra-repo-stats">
+                  <div><dt>Stars</dt><dd id="ra-stars">0</dd></div>
+                  <div><dt>Forks</dt><dd id="ra-forks">0</dd></div>
+                  <div><dt>Open items</dt><dd id="ra-open-count">0</dd></div>
+                </dl>
+                <span class="ra-branch-badge" id="ra-branch-badge">Branch: main</span>
+              </div>
+            </article>
+
+            <p class="ra-mode-note" id="ra-mode-note"></p>
+            <p class="ra-rate" id="ra-rate" hidden></p>
+            <div class="ra-notice" id="ra-notice" hidden>
+              <strong>Some checks were skipped or only partly loaded</strong>
+              <ul id="ra-notice-list"></ul>
+            </div>
+
+            <div class="ra-tabs" role="tablist" aria-label="Repository analysis sections">
+              <button class="ra-tab is-active" type="button" role="tab" id="ra-tab-overview" data-ra-tab="overview" aria-selected="true" aria-controls="ra-panel-overview" tabindex="0">Overview</button>
+              <button class="ra-tab" type="button" role="tab" id="ra-tab-codebase" data-ra-tab="codebase" aria-selected="false" aria-controls="ra-panel-codebase" tabindex="-1">Codebase Explorer</button>
+              <button class="ra-tab" type="button" role="tab" id="ra-tab-issues" data-ra-tab="issues" aria-selected="false" aria-controls="ra-panel-issues" tabindex="-1">Issues &amp; Bugs</button>
+              <button class="ra-tab" type="button" role="tab" id="ra-tab-contributions" data-ra-tab="contributions" aria-selected="false" aria-controls="ra-panel-contributions" tabindex="-1">Contribution Opportunities</button>
+              <button class="ra-tab" type="button" role="tab" id="ra-tab-health" data-ra-tab="health" aria-selected="false" aria-controls="ra-panel-health" tabindex="-1">Project Health</button>
+            </div>
+
+            <!-- Overview -->
+            <div class="ra-panel" id="ra-panel-overview" role="tabpanel" aria-labelledby="ra-tab-overview" tabindex="0">
+              <div class="ra-overview-grid">
+                <article class="ra-card ra-purpose-card">
+                  <p class="detail-label">What is this project?</p>
+                  <h3>Beginner-friendly purpose</h3>
+                  <p class="ra-purpose-text" id="ra-purpose"></p>
+                </article>
+
+                <article class="ra-card">
+                  <p class="detail-label">Repository facts</p>
+                  <h3>At a glance</h3>
+                  <dl class="ra-fact-grid">
+                    <div><dt>Owner</dt><dd id="ra-fact-owner"></dd></div>
+                    <div><dt>Stars</dt><dd id="ra-fact-stars"></dd></div>
+                    <div><dt>Forks</dt><dd id="ra-fact-forks"></dd></div>
+                    <div><dt>Open items (incl. pull requests)</dt><dd id="ra-fact-open"></dd></div>
+                    <div><dt>Default branch</dt><dd id="ra-fact-branch"></dd></div>
+                    <div><dt>License</dt><dd id="ra-fact-license"></dd></div>
+                    <div><dt>Created</dt><dd id="ra-fact-created"></dd></div>
+                    <div><dt>Last updated</dt><dd id="ra-fact-updated"></dd></div>
+                    <div><dt>Repository size</dt><dd id="ra-fact-size"></dd></div>
+                    <div><dt>Homepage</dt><dd id="ra-fact-homepage"></dd></div>
+                    <div><dt>Topics</dt><dd id="ra-fact-topics"></dd></div>
+                  </dl>
+                </article>
+
+                <article class="ra-card">
+                  <p class="detail-label">Primary languages</p>
+                  <h3>Languages used</h3>
+                  <div class="ra-lang-chips" id="ra-overview-languages"></div>
+                </article>
+
+                <article class="ra-card">
+                  <p class="detail-label">Where to start</p>
+                  <h3>Important files</h3>
+                  <ul class="ra-overview-file-list" id="ra-overview-important"></ul>
+                  <p class="ra-hint">Select a file to see its plain-English purpose in the Codebase Explorer.</p>
+                </article>
+
+                <article class="ra-card ra-coverage-card">
+                  <p class="detail-label">Analysis coverage</p>
+                  <h3>What was actually checked</h3>
+                  <p class="ra-card-note">Only a bounded sample of source files is downloaded as text. Built-in browser-side checks run on that sample; repository code is never executed and no repository content is uploaded to an AI service.</p>
+                  <p class="ra-meta-line" id="ra-coverage-summary"></p>
+                  <div class="ra-coverage-section">
+                    <h4>Tools and analyzers actually executed</h4>
+                    <ul class="ra-coverage-tools" id="ra-coverage-tools"></ul>
+                  </div>
+                  <div class="ra-coverage-section">
+                    <h4>Language coverage</h4>
+                    <div class="ra-table-wrap">
+                      <table class="ra-coverage-table">
+                        <thead>
+                          <tr><th scope="col">Language</th><th scope="col">Detected files</th><th scope="col">Checked</th><th scope="col">Coverage</th></tr>
+                        </thead>
+                        <tbody id="ra-coverage-languages"></tbody>
+                      </table>
+                    </div>
+                  </div>
+                  <div class="ra-coverage-section">
+                    <h4>Unsupported file types, skipped files and limitations</h4>
+                    <ul class="ra-coverage-limits" id="ra-coverage-limits"></ul>
+                  </div>
+                </article>
+              </div>
+            </div>
+
+            <!-- Codebase Explorer -->
+            <div class="ra-panel" id="ra-panel-codebase" role="tabpanel" aria-labelledby="ra-tab-codebase" tabindex="0" hidden>
+              <div class="ra-explorer-grid">
+                <article class="ra-card ra-tree-card">
+                  <p class="detail-label">Repository structure</p>
+                  <h3>Folder and file browser</h3>
+                  <p class="ra-meta-line" id="ra-tree-meta"></p>
+                  <div class="ra-tree-wrap" id="ra-tree"></div>
+                </article>
+
+                <div class="ra-explorer-side">
+                  <article class="ra-card">
+                    <div class="ra-file-details" id="ra-file-details"></div>
+                  </article>
+
+                  <article class="ra-card">
+                    <p class="detail-label">Important files</p>
+                    <h3>Files worth opening first</h3>
+                    <div class="ra-important-list" id="ra-important-files"></div>
+                  </article>
+
+                  <article class="ra-card">
+                    <p class="detail-label">Language breakdown</p>
+                    <h3>Languages by code size</h3>
+                    <div class="ra-language-list" id="ra-languages"></div>
+                  </article>
+                </div>
+              </div>
+
+              <article class="ra-card ra-readme-card">
+                <div class="ra-card-head">
+                  <div>
+                    <p class="detail-label">README viewer</p>
+                    <h3>Project documentation <span class="ra-readme-path" id="ra-readme-path"></span></h3>
+                  </div>
+                  <a class="ra-link-button" id="ra-readme-link" href="repository-analyzer.html#issue-explainer" target="_blank" rel="noopener noreferrer" hidden>
+                    Open README on GitHub
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
+                  </a>
+                </div>
+                <p class="ra-empty-state" id="ra-readme-empty" hidden></p>
+                <div class="ra-readme-content ra-markdown" id="ra-readme-content" tabindex="0"></div>
+              </article>
+            </div>
+
+            <!-- Issues and Bugs -->
+            <div class="ra-panel" id="ra-panel-issues" role="tabpanel" aria-labelledby="ra-tab-issues" tabindex="0" hidden>
+              <p class="ra-panel-lead">Findings are grouped into confirmed errors, potential bugs, security concerns, code quality suggestions and documentation improvements. They come from GitHub data, exact text in fetched files, or built-in static checks verified against the repository tree with exact file, line and evidence. Possible concerns are rule-based heuristics that need a human check. OpenSource Buddy never invents bugs: a TODO marker or missing test folder is reported as something to investigate, not as a defect.</p>
+              <div class="ra-stat-grid" id="ra-issues-summary"></div>
+              <p class="ra-inline-notice" id="ra-issues-notice" hidden></p>
+
+              <article class="ra-card ra-code-card">
+                <p class="detail-label">Code-level static analysis</p>
+                <h3>Source findings with exact file, line and evidence</h3>
+                <p class="ra-card-note">Built-in browser-side checks inspect a small sample of Python, JavaScript, TypeScript, Java, C, C++, HTML, CSS, PHP, Go and Ruby files. Files are downloaded as text and never executed. These are lightweight rule-based checks, not Ruff, ESLint, tsc, compilers, PHPStan, go vet, RuboCop or a security audit; external tools are not run in this browser-only build, so review each finding before acting on it.</p>
+                <div class="ra-code-class-summary" id="ra-code-class-summary" aria-label="Findings by category"></div>
+                <p class="ra-meta-line" id="ra-code-summary"></p>
+                <p class="ra-inline-notice" id="ra-code-notice" hidden></p>
+                <div class="ra-code-toolbar" id="ra-code-toolbar" hidden>
+                  <span class="ra-code-filter-label" id="ra-code-filter-label">Filter code findings by severity</span>
+                  <div class="ra-code-filters" id="ra-code-filters" role="group" aria-labelledby="ra-code-filter-label">
+                    <button class="ra-code-filter is-active" type="button" data-code-filter="all" aria-pressed="true">All <span class="ra-code-filter-count" data-code-count="all">0</span></button>
+                    <button class="ra-code-filter" type="button" data-code-filter="error" aria-pressed="false">Errors <span class="ra-code-filter-count" data-code-count="error">0</span></button>
+                    <button class="ra-code-filter" type="button" data-code-filter="warning" aria-pressed="false">Warnings <span class="ra-code-filter-count" data-code-count="warning">0</span></button>
+                    <button class="ra-code-filter" type="button" data-code-filter="info" aria-pressed="false">Info <span class="ra-code-filter-count" data-code-count="info">0</span></button>
+                  </div>
+                  <div class="ra-code-select-row">
+                    <label class="ra-code-select-label" for="ra-code-language-filter">Language
+                      <select id="ra-code-language-filter" data-code-select="language">
+                        <option value="all">All languages</option>
+                      </select>
+                    </label>
+                    <label class="ra-code-select-label" for="ra-code-file-filter">File
+                      <select id="ra-code-file-filter" data-code-select="file">
+                        <option value="all">All files</option>
+                      </select>
+                    </label>
+                    <label class="ra-code-select-label" for="ra-code-class-filter">Finding category
+                      <select id="ra-code-class-filter" data-code-select="classification">
+                        <option value="all">All categories</option>
+                        <option value="confirmed-error">Confirmed error</option>
+                        <option value="potential-bug">Potential bug</option>
+                        <option value="security-concern">Security concern</option>
+                        <option value="code-quality">Code quality suggestion</option>
+                        <option value="documentation">Documentation improvement</option>
+                      </select>
+                    </label>
+                  </div>
+                </div>
+                <p class="ra-empty-state" id="ra-code-empty" hidden></p>
+                <ul class="ra-code-findings" id="ra-code-list" hidden></ul>
+                <p class="ra-hint">Static analysis is limited to a sample of at most 24 supported source files (with per-file size and total character limits). Binary, minified, generated and excluded-folder files are skipped, and findings are capped per rule. Expand any finding to inspect the captured source context around its line.</p>
+              </article>
+
+              <article class="ra-card">
+                <p class="detail-label">Open issues</p>
+                <h3>Open issues returned by GitHub</h3>
+                <p class="ra-empty-state" id="ra-issues-empty" hidden></p>
+                <ul class="ra-issue-list" id="ra-issues-list" hidden></ul>
+              </article>
+
+              <div class="ra-findings-grid">
+                <article class="ra-card ra-card--confirmed">
+                  <p class="detail-label">Confirmed findings</p>
+                  <h3>Directly observed in GitHub data</h3>
+                  <p class="ra-card-note">These come straight from API responses or exact text in fetched files. They describe documentation, issue and marker facts &mdash; they are not invented bugs.</p>
+                  <ul class="ra-finding-list" id="ra-confirmed-list"></ul>
+                </article>
+
+                <article class="ra-card ra-card--possible">
+                  <p class="detail-label">Possible concerns</p>
+                  <h3>Needs human verification</h3>
+                  <p class="ra-card-note">These are heuristics based on file names or configuration text. They may be false alarms, so check them before acting.</p>
+                  <ul class="ra-finding-list" id="ra-possible-list"></ul>
+                  <p class="ra-empty-state" id="ra-possible-empty" hidden></p>
+                </article>
+              </div>
+
+              <article class="ra-card">
+                <p class="detail-label">TODO / FIXME markers</p>
+                <h3>Unfinished-work notes in scanned source files</h3>
+                <p class="ra-meta-line" id="ra-todo-summary"></p>
+                <ul class="ra-todo-list" id="ra-todo-list"></ul>
+                <p class="ra-hint">Markers are notes left by developers. They are not proof of a bug. Only a small sample of source files is scanned, and repository code is never executed.</p>
+              </article>
+            </div>
+
+            <!-- Contribution Opportunities -->
+            <div class="ra-panel" id="ra-panel-contributions" role="tabpanel" aria-labelledby="ra-tab-contributions" tabindex="0" hidden>
+              <div class="ra-contrib-grid">
+                <div class="ra-contrib-side">
+                  <article class="ra-card">
+                    <p class="detail-label">Contribution opportunities</p>
+                    <h3>Pick an issue to explore</h3>
+                    <p class="ra-meta-line" id="ra-opps-meta"></p>
+                    <p class="ra-empty-state" id="ra-opps-empty" hidden></p>
+                    <div class="ra-opps-list" id="ra-opps-list"></div>
+                  </article>
+
+                  <article class="ra-card" id="ra-starter-section" hidden>
+                    <p class="detail-label">Starter tasks</p>
+                    <h3>Ideas derived from repository checks</h3>
+                    <ul class="ra-starter-list" id="ra-starter-list"></ul>
+                  </article>
+                </div>
+
+                <article class="ra-card ra-assistant-card">
+                  <p class="detail-label">Contribution Assistant</p>
+
+                  <div class="ra-assistant-empty" id="ra-assistant-empty">
+                    <h3 id="ra-assistant-empty-title">Select an issue to explore how to contribute</h3>
+                    <p id="ra-assistant-empty-text">Pick an issue from the list. You will see what it means, why it matters, skills that help, investigation steps, a beginner approach and possibly relevant files.</p>
+                  </div>
+
+                  <div class="ra-assistant-body" id="ra-assistant-body" hidden>
+                    <div class="ra-assistant-head">
+                      <div>
+                        <p class="detail-label">Selected issue</p>
+                        <h3 class="ra-assistant-title" id="issue-title"></h3>
+                      </div>
+                      <div class="ra-assistant-badges">
+                        <span class="ra-issue-state is-open" id="issue-state">Open</span>
+                        <span class="ra-type-badge" id="ra-assistant-type"></span>
+                      </div>
+                    </div>
+
+                    <div class="ra-assistant-meta">
+                      <a class="ra-inline-link" id="issue-repo-link" href="repository-analyzer.html#issue-explainer" target="_blank" rel="noopener noreferrer"><span id="issue-repo-text"></span></a>
+                      <span class="ra-author">Author <strong id="issue-author"></strong></span>
+                      <a class="ra-inline-link" id="issue-open-link" href="repository-analyzer.html#issue-explainer" target="_blank" rel="noopener noreferrer">View issue on GitHub</a>
+                    </div>
+
+                    <div class="ra-issue-labels-row">
+                      <span class="detail-label">Labels</span>
+                      <ul class="ra-label-list" id="issue-labels"></ul>
+                    </div>
+
+                    <div class="ra-issue-description-block">
+                      <span class="detail-label">Original issue description</span>
+                      <div class="ra-issue-description" id="issue-description" tabindex="0"></div>
+                    </div>
+
+                    <div class="ra-explain-grid">
+                      <section class="ra-explain-block">
+                        <h4>What does this issue mean?</h4>
+                        <p id="explain-problem"></p>
+                      </section>
+
+                      <section class="ra-explain-block">
+                        <h4>Why does it matter?</h4>
+                        <p id="explain-why"></p>
+                      </section>
+
+                      <section class="ra-explain-block">
+                        <h4>Skills that help</h4>
+                        <ul class="ra-check-list" id="explain-skills"></ul>
+                      </section>
+
+                      <section class="ra-explain-block">
+                        <h4>Investigation steps</h4>
+                        <ol class="ra-step-list" id="explain-steps"></ol>
+                      </section>
+
+                      <section class="ra-explain-block">
+                        <h4>Possibly relevant files</h4>
+                        <ul class="ra-relevant-list" id="explain-relevant-files"></ul>
+                        <p class="ra-hint" id="explain-relevant-note"></p>
+                      </section>
+
+                      <section class="ra-explain-block">
+                        <h4>Beginner approach</h4>
+                        <ul class="ra-check-list" id="explain-approach"></ul>
+                      </section>
+                    </div>
+
+                    <div class="ra-terms" id="explain-terms" hidden>
+                      <p class="detail-label">Terms found in this issue</p>
+                      <dl class="ra-term-list" id="explain-terms-list"></dl>
+                    </div>
+                  </div>
+                </article>
+              </div>
+            </div>
+
+            <!-- Project Health -->
+            <div class="ra-panel" id="ra-panel-health" role="tabpanel" aria-labelledby="ra-tab-health" tabindex="0" hidden>
+              <p class="ra-panel-lead">A plain-language summary of documentation, existing issues, contribution opportunities, project structure and potential improvement areas. There is no numeric score: each section shows a status label and the evidence behind it.</p>
+
+              <div class="ra-health-grid">
+                <article class="ra-card">
+                  <div class="ra-health-head">
+                    <p class="detail-label">Documentation</p>
+                    <span class="ra-status-tag" id="ra-health-docs-status"></span>
+                  </div>
+                  <p class="ra-health-summary" id="ra-health-docs-summary"></p>
+                  <ul class="ra-health-list" id="ra-health-docs-list"></ul>
+                </article>
+
+                <article class="ra-card">
+                  <div class="ra-health-head">
+                    <p class="detail-label">Existing issues</p>
+                    <span class="ra-status-tag" id="ra-health-issues-status"></span>
+                  </div>
+                  <p class="ra-health-summary" id="ra-health-issues-summary"></p>
+                  <ul class="ra-health-list" id="ra-health-issues-list"></ul>
+                </article>
+
+                <article class="ra-card">
+                  <div class="ra-health-head">
+                    <p class="detail-label">Contribution opportunities</p>
+                    <span class="ra-status-tag" id="ra-health-contributions-status"></span>
+                  </div>
+                  <p class="ra-health-summary" id="ra-health-contributions-summary"></p>
+                  <ul class="ra-health-list" id="ra-health-contributions-list"></ul>
+                </article>
+
+                <article class="ra-card">
+                  <div class="ra-health-head">
+                    <p class="detail-label">Project structure</p>
+                    <span class="ra-status-tag" id="ra-health-structure-status"></span>
+                  </div>
+                  <p class="ra-health-summary" id="ra-health-structure-summary"></p>
+                  <ul class="ra-health-list" id="ra-health-structure-list"></ul>
+                </article>
+
+                <article class="ra-card">
+                  <div class="ra-health-head">
+                    <p class="detail-label">Potential improvement areas</p>
+                    <span class="ra-status-tag" id="ra-health-improvements-status"></span>
+                  </div>
+                  <p class="ra-health-summary" id="ra-health-improvements-summary"></p>
+                  <ul class="ra-health-list" id="ra-health-improvements-list"></ul>
+                </article>
+              </div>
+
+              <article class="ra-card ra-method-card">
+                <p class="detail-label">How this summary works</p>
+                <h3>Method and limits</h3>
+                <p>Statuses are labels, not scores. &ldquo;Looks good&rdquo; means the checks passed for the data GitHub returned &mdash; not a guarantee. &ldquo;Could be improved&rdquo; or &ldquo;Needs attention&rdquo; means a check found a gap. &ldquo;Limited data&rdquo; means the relevant request failed or was skipped, so nothing is guessed.</p>
+                <p id="ra-health-method-data"></p>
+                <p>This tool uses only the public GitHub REST API and public raw file content. It scans a small sample of files, runs built-in static checks on supported source files, never downloads the whole repository and never executes repository code.</p>
+              </article>
+            </div>
+          </div>
+
+          <p class="sr-only" id="issue-live-region" aria-live="polite" aria-atomic="true"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ Footer ============ -->
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <a class="brand brand--footer" href="index.html" aria-label="OpenSource Buddy home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8.5 7 3.5 12l5 5"/>
+              <path d="M15.5 7l5 5-5 5"/>
+              <path d="M13.5 5.5 10.5 18.5"/>
+            </svg>
+          </span>
+          <span class="brand-name">OpenSource <span>Buddy</span></span>
+        </a>
+        <p>Open source is for everyone. OpenSource Buddy makes the first step a little smaller.</p>
+      </div>
+
+      <nav class="footer-nav" aria-label="Footer navigation">
+        <p class="footer-title">Explore</p>
+        <ul>
+          <li><a href="index.html">Home</a></li>
+          <li><a href="git-visualizer.html">Git Visualizer</a></li>
+          <li><a href="repository-analyzer.html">Repository Analyzer</a></li>
+          <li><a href="git-learning-guide.html">Git Learning Guide</a></li>
+        </ul>
+      </nav>
+
+      <div class="footer-note">
+        <p class="footer-title">Simple by design</p>
+        <p>Built with plain HTML, CSS and JavaScript. No account, no paid services and no AI API.</p>
+      </div>
+    </div>
+
+    <div class="container footer-bottom">
+      <p>&copy; <span id="current-year">2026</span> OpenSource Buddy. Built for future contributors.</p>
+      <a class="back-to-top" href="#main-content">
+        Back to top
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>
+      </a>
+    </div>
+  </footer>
+</body>
+</html>
