@@ -1,0 +1,12 @@
+{
+  "name": "opensource-buddy",
+  "private": true,
+  "description": "OpenSource Buddy static site with optional Groq Cloud AI Repository Assistant.",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node --test server/server.test.js"
+  }
+}

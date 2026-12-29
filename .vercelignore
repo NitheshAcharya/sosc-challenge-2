@@ -1,0 +1,6 @@
+# Keep local server, tests, and secret files out of Vercel deployments.
+# Vercel bundles api/_lib/assistant.js directly with the api/ functions.
+server/
+.env
+.env.*
+.git

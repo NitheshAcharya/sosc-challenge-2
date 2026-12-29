@@ -721,5 +721,143 @@ test("real project static files load and include the AI assistant integration", 
 
     const blockedServer = await fetch(`${baseUrl}/server/server.js`);
     assert.equal(blockedServer.status, 404);
+
+    const blockedApiLib = await fetch(`${baseUrl}/api/_lib/assistant.js`);
+    assert.equal(blockedApiLib.status, 404);
   });
+});
+
+test("Vercel serverless handlers work for status and assistant endpoints", async () => {
+  const { Readable } = require("node:stream");
+  const statusHandler = require("../api/assistant/status");
+  const assistantHandler = require("../api/assistant");
+  const vercelConfig = JSON.parse(
+    fs.readFileSync(path.join(backend.PROJECT_ROOT, "vercel.json"), "utf8")
+  );
+  const vercelIgnore = fs.readFileSync(
+    path.join(backend.PROJECT_ROOT, ".vercelignore"),
+    "utf8"
+  );
+
+  assert.equal(vercelConfig.functions["api/assistant.js"].maxDuration, 60);
+  assert.equal(vercelConfig.functions["api/assistant/status.js"].maxDuration, 10);
+  assert.match(vercelIgnore, /^server\/$/m);
+  assert.match(vercelIgnore, /^\.env$/m);
+  assert.equal(assistantHandler.config.api.bodyParser, false);
+
+  function createMockRes() {
+    let statusCode = 200;
+    let headers = {};
+    const chunks = [];
+    return {
+      headersSent: false,
+      writableEnded: false,
+      writeHead(code, hdrs) {
+        statusCode = code;
+        headers = Object.assign({}, headers, hdrs || {});
+        this.headersSent = true;
+      },
+      end(chunk) {
+        if (chunk !== undefined && chunk !== null) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+        }
+        this.writableEnded = true;
+      },
+      get statusCode() {
+        return statusCode;
+      },
+      get headers() {
+        return headers;
+      },
+      get text() {
+        return Buffer.concat(chunks).toString("utf8");
+      },
+      get json() {
+        return JSON.parse(this.text);
+      },
+    };
+  }
+
+  const savedKey = process.env.GROQ_API_KEY;
+  const savedModel = process.env.GROQ_MODEL;
+  const savedFetch = globalThis.fetch;
+
+  try {
+    delete process.env.GROQ_API_KEY;
+    delete process.env.GROQ_MODEL;
+
+    // Missing token status
+    const resUnconfigured = createMockRes();
+    await statusHandler({ method: "GET", headers: {} }, resUnconfigured);
+    assert.equal(resUnconfigured.statusCode, 200);
+    assert.equal(resUnconfigured.json.configured, false);
+    assert.equal(resUnconfigured.json.available, false);
+    assert.match(resUnconfigured.json.message, /GROQ_API_KEY/);
+
+    // Configured status never leaks key
+    process.env.GROQ_API_KEY = TEST_TOKEN;
+    process.env.GROQ_MODEL = "custom/vercel-model";
+    const resConfigured = createMockRes();
+    await statusHandler({ method: "GET", headers: {} }, resConfigured);
+    assert.equal(resConfigured.statusCode, 200);
+    assert.equal(resConfigured.json.configured, true);
+    assert.equal(resConfigured.json.model, "custom/vercel-model");
+    assert.doesNotMatch(resConfigured.text, /gsk_test_secret_token_123/);
+
+    // Method not allowed
+    const resWrongMethod = createMockRes();
+    await statusHandler({ method: "POST", headers: {} }, resWrongMethod);
+    assert.equal(resWrongMethod.statusCode, 405);
+
+    const resAssistantGet = createMockRes();
+    await assistantHandler({ method: "GET", headers: {} }, resAssistantGet);
+    assert.equal(resAssistantGet.statusCode, 405);
+
+    // POST /api/assistant with raw stream (Vercel bodyParser: false)
+    globalThis.fetch = async (url, init) => {
+      assert.equal(init.headers.Authorization, `Bearer ${TEST_TOKEN}`);
+      const parsed = JSON.parse(init.body);
+      assert.equal(parsed.model, "custom/vercel-model");
+      return jsonResponse(okCompletion("Hello from Vercel handler"));
+    };
+
+    const rawReq = Readable.from([Buffer.from(JSON.stringify(sampleRequestBody()), "utf8")]);
+    rawReq.method = "POST";
+    rawReq.headers = { "content-type": "application/json" };
+    const resStream = createMockRes();
+    await assistantHandler(rawReq, resStream);
+    assert.equal(resStream.statusCode, 200);
+    assert.equal(resStream.json.ok, true);
+    assert.equal(resStream.json.answer, "Hello from Vercel handler");
+    assert.doesNotMatch(resStream.text, /gsk_test_secret_token_123/);
+
+    // POST /api/assistant with pre-parsed req.body (fallback safety)
+    const preParsedReq = {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: sampleRequestBody(),
+    };
+    const resPreParsed = createMockRes();
+    await assistantHandler(preParsedReq, resPreParsed);
+    assert.equal(resPreParsed.statusCode, 200);
+    assert.equal(resPreParsed.json.ok, true);
+
+    // Unconfigured POST returns 503 not_configured
+    delete process.env.GROQ_API_KEY;
+    const missingKeyReq = {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: sampleRequestBody(),
+    };
+    const resMissingKey = createMockRes();
+    await assistantHandler(missingKeyReq, resMissingKey);
+    assert.equal(resMissingKey.statusCode, 503);
+    assert.equal(resMissingKey.json.error.code, "not_configured");
+  } finally {
+    globalThis.fetch = savedFetch;
+    if (savedKey === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = savedKey;
+    if (savedModel === undefined) delete process.env.GROQ_MODEL;
+    else process.env.GROQ_MODEL = savedModel;
+  }
 });

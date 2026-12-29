@@ -594,7 +594,7 @@
         setStatus(
           typeof data.message === "string" && data.message
             ? data.message
-            : "AI Assistant is not configured on this server. Add GROQ_API_KEY to the backend .env file and restart it. The built-in Repository Analyzer still works without AI.",
+            : "AI Assistant is not configured on this server. Set GROQ_API_KEY in your deployment environment variables (or local .env file) and restart or redeploy. The built-in Repository Analyzer still works without AI.",
           "unavailable"
         );
       }
@@ -606,16 +606,25 @@
       statusChecked = true;
       available = false;
 
+      const isLocalHost =
+        window.location.protocol === "file:" ||
+        window.location.hostname === "127.0.0.1" ||
+        window.location.hostname === "localhost";
+
       if (timedOut) {
         setStatus(
-          "The local AI backend did not respond in time. Make sure it is running with node server/server.js and open this page at http://127.0.0.1:4173/repository-analyzer.html. The built-in analyzer still works without AI.",
+          isLocalHost
+            ? "The local AI backend did not respond in time. Make sure it is running with node server/server.js and open this page at http://127.0.0.1:4173/repository-analyzer.html. The built-in analyzer still works without AI."
+            : "The AI backend did not respond in time. Please try again in a moment. The built-in analyzer still works without AI.",
           "unavailable"
         );
       } else if (failureMessage) {
         setStatus(failureMessage, "unavailable");
       } else {
         setStatus(
-          "The local AI backend is not reachable. Start it with node server/server.js and open this page at http://127.0.0.1:4173/repository-analyzer.html. The built-in analyzer still works without AI.",
+          isLocalHost
+            ? "The local AI backend is not reachable. Start it with node server/server.js and open this page at http://127.0.0.1:4173/repository-analyzer.html. The built-in analyzer still works without AI."
+            : "The AI backend is not reachable right now. If this site is deployed on Vercel, check your deployment and GROQ_API_KEY environment variable. The built-in analyzer still works without AI.",
           "unavailable"
         );
       }
@@ -713,7 +722,7 @@
         message = error.message;
       } else {
         message =
-          "Could not reach the local AI backend. Make sure the server is running and try again. The built-in analyzer results above are still valid.";
+          "Could not reach the AI backend. Please try again in a moment. The built-in analyzer results above are still valid.";
       }
 
       setError(message);
