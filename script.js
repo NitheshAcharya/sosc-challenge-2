@@ -26,9 +26,9 @@ document.addEventListener("DOMContentLoaded", () => {
      ---------------------------------------------------------------------- */
   const page = document.body ? document.body.dataset.page || "" : "";
   const legacyHashPages = {
-    "#git-visualizer": "git-visualizer.html",
-    "#issue-explainer": "repository-analyzer.html",
-    "#git-learning-guide": "git-learning-guide.html",
+    "#git-visualizer": "/git-visualizer",
+    "#issue-explainer": "/repository-analyzer",
+    "#git-learning-guide": "/git-learning-guide",
   };
 
   if (page === "home" && legacyHashPages[window.location.hash]) {

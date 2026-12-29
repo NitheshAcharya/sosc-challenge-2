@@ -139,7 +139,7 @@ async function serveStatic(req, res, pathname, root) {
     return;
   }
 
-  const filePath = path.resolve(root, ...segments);
+  let filePath = path.resolve(root, ...segments);
   const relative = path.relative(root, filePath);
 
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
@@ -152,10 +152,28 @@ async function serveStatic(req, res, pathname, root) {
 
   try {
     stat = await fsp.stat(filePath);
+    if (!stat.isFile() && !path.extname(filePath)) {
+      const htmlPath = `${filePath}.html`;
+      stat = await fsp.stat(htmlPath);
+      filePath = htmlPath;
+    }
   } catch (error) {
-    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end("Not Found");
-    return;
+    // Support clean URLs (e.g. /git-visualizer -> /git-visualizer.html) locally.
+    if (!path.extname(filePath)) {
+      const htmlPath = `${filePath}.html`;
+      try {
+        stat = await fsp.stat(htmlPath);
+        filePath = htmlPath;
+      } catch (innerError) {
+        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Not Found");
+        return;
+      }
+    } else {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Not Found");
+      return;
+    }
   }
 
   if (!stat.isFile()) {

@@ -1,5 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "cleanUrls": true,
+  "trailingSlash": false,
   "functions": {
     "api/assistant.js": {
       "maxDuration": 60
@@ -17,20 +19,6 @@
           "value": "nosniff"
         }
       ]
-    }
-  ],
-  "rewrites": [
-    {
-      "source": "/git-visualizer",
-      "destination": "/git-visualizer.html"
-    },
-    {
-      "source": "/repository-analyzer",
-      "destination": "/repository-analyzer.html"
-    },
-    {
-      "source": "/git-learning-guide",
-      "destination": "/git-learning-guide.html"
     }
   ]
 }
