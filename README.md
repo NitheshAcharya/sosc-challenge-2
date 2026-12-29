@@ -114,9 +114,9 @@ node --test server/server.test.js
 The Repository Analyzer includes an optional **AI Repository Assistant** in an adjustable right sidebar (drag the divider to resize, or click `×` / **Hide AI Assistant** to collapse). It sends a compact, secret-redacted summary of the analyzer results (facts, scan stats, architecture, dependency review, inferred opportunities, and up to 16 findings — never full source files) to **Groq Cloud** through a server-side proxy so the API key is never exposed in the browser.
 
 ### Screenshot
-> *Add a screenshot of the AI Repository Assistant sidebar here before submitting, e.g. save `docs/ai-assistant.png` and uncomment the line below:*
->
-> `![AI Repository Assistant](docs/ai-assistant.png)`
+![AI Repository Assistant sidebar in Repository Analyzer](docs/ai-assistant.jpg)
+
+![AI Repository Assistant panel](docs/ai-assistant-panel.jpg)
 
 ### Add your API key locally
 1. Create a free API key in the [Groq Cloud Console](https://console.groq.com/keys).
