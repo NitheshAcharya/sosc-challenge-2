@@ -65,6 +65,30 @@
         },
       ],
     },
+    "learner/community-site": {
+      url: "https://github.com/learner/community-site.git",
+      folder: "community-site",
+      defaultBranch: "main",
+      branchCount: 1,
+      commits: [
+        {
+          message: "Initial commit",
+          files: {
+            "README.md":
+              "# Community Site\n\nA friendly open-source documentation site.\n\nWelcom to our first-time contributor guide!\n",
+          },
+        },
+        {
+          message: "Add contributing guide",
+          files: {
+            "README.md":
+              "# Community Site\n\nA friendly open-source documentation site.\n\nWelcom to our first-time contributor guide!\n",
+            "CONTRIBUTING.md":
+              "# Contributing\n\n1. Fork this repository\n2. Create a branch\n3. Commit your fix and open a pull request\n",
+          },
+        },
+      ],
+    },
   };
 
   /* ----------------------------------------------------------------------
@@ -1674,7 +1698,94 @@
   /* ----------------------------------------------------------------------
      Public API
      ---------------------------------------------------------------------- */
-  function run(state, rawInput) {
+  const KNOWN_COMMANDS = [
+    "init",
+    "status",
+    "add",
+    "commit",
+    "push",
+    "pull",
+    "clone",
+    "branch",
+    "switch",
+    "checkout",
+    "merge",
+    "log",
+    "help",
+  ];
+
+  function editDistance(a, b) {
+    const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+    for (let i = 0; i <= a.length; i++) dp[i][0] = i;
+    for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+    for (let i = 1; i <= a.length; i++) {
+      for (let j = 1; j <= b.length; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      }
+    }
+    return dp[a.length][b.length];
+  }
+
+  function suggestCommand(word) {
+    const target = String(word || "").toLowerCase();
+    if (!target) return "";
+    let best = "";
+    let bestDist = 3;
+    KNOWN_COMMANDS.forEach((cmd) => {
+      const d = editDistance(target, cmd);
+      if (d < bestDist) {
+        bestDist = d;
+        best = cmd;
+      }
+    });
+    return best;
+  }
+
+  function splitCommandSequence(rawInput) {
+    const text = String(rawInput == null ? "" : rawInput);
+    const segments = [];
+    let current = "";
+    let quote = null;
+
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (quote) {
+        current += ch;
+        if (ch === "\\" && quote === '"' && i + 1 < text.length) {
+          current += text[i + 1];
+          i += 1;
+        } else if (ch === quote) {
+          quote = null;
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        current += ch;
+        continue;
+      }
+      if (ch === "&" && text[i + 1] === "&") {
+        segments.push({ cmd: current.trim(), op: "&&" });
+        current = "";
+        i += 1;
+        continue;
+      }
+      if (ch === ";") {
+        segments.push({ cmd: current.trim(), op: ";" });
+        current = "";
+        continue;
+      }
+      current += ch;
+    }
+
+    if (current.trim()) {
+      segments.push({ cmd: current.trim(), op: null });
+    }
+    return segments.filter((seg) => seg.cmd.length > 0);
+  }
+
+  function runSingle(state, rawInput) {
     const input = String(rawInput == null ? "" : rawInput).trim();
     if (!input) {
       return result(null, false, "", false);
@@ -1691,7 +1802,7 @@
       return result(
         null,
         false,
-        'This practice terminal only understands Git commands.\nType a command that starts with "git", for example: git status',
+        'This practice terminal only understands Git commands.\nType a command that starts with "git", for example: git status\nHint: Type "git help" to see all supported commands.',
         false
       );
     }
@@ -1732,20 +1843,68 @@
         return cmdClone(state, args);
       case "help":
         return cmdHelp();
-      default:
+      default: {
+        const suggestion = suggestCommand(commandWord);
+        const hint = suggestion ? `\nDid you mean 'git ${suggestion}'?` : "";
         return result(
           commandWord,
           false,
-          `git: '${tokens[1]}' is not a git command. See 'git help'.\nSimulator commands: init, status, add, commit, push, pull, clone, branch, switch, merge, log.`,
+          `git: '${tokens[1]}' is not a git command. See 'git help'.${hint}\nSimulator commands: init, status, add, commit, push, pull, clone, branch, switch, merge, log.`,
           false
         );
+      }
     }
+  }
+
+  function run(state, rawInput) {
+    const input = String(rawInput == null ? "" : rawInput).trim();
+    if (!input) {
+      return result(null, false, "", false);
+    }
+    const segments = splitCommandSequence(input);
+    if (segments.length <= 1) {
+      return runSingle(state, input);
+    }
+
+    const steps = [];
+    const outputs = [];
+    let allOk = true;
+    let anyChanged = false;
+    let lastCommand = null;
+
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      const stepRes = runSingle(state, seg.cmd);
+      stepRes.input = seg.cmd;
+      steps.push(stepRes);
+      lastCommand = stepRes.command || lastCommand;
+      if (stepRes.changed) {
+        anyChanged = true;
+      }
+      outputs.push(`$ ${seg.cmd}` + (stepRes.output ? `\n${stepRes.output}` : ""));
+      if (!stepRes.ok) {
+        allOk = false;
+        if (seg.op === "&&" && i < segments.length - 1) {
+          outputs.push("Stopped because the previous command failed (&&).");
+          break;
+        }
+      }
+    }
+
+    return {
+      command: lastCommand,
+      ok: allOk,
+      output: outputs.join("\n"),
+      changed: anyChanged,
+      steps,
+    };
   }
 
   window.GitSimulator = Object.freeze({
     createState,
     cloneState,
     run,
+    splitCommandSequence,
     makeCommit,
     headRef,
     statusEntries,

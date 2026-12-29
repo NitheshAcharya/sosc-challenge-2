@@ -279,6 +279,77 @@
   /* ----------------------------------------------------------------------
      Analysis coverage and tool reporting
      ---------------------------------------------------------------------- */
+  function formatDuration(ms) {
+    if (window.RepoExport && typeof window.RepoExport.formatDuration === "function") {
+      return window.RepoExport.formatDuration(ms);
+    }
+    const value = Math.max(0, Number(ms) || 0);
+    if (value < 1000) return `${value} ms`;
+    const seconds = Math.round(value / 100) / 10;
+    return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${Math.round(seconds % 60)} s`;
+  }
+
+  function renderDashboard(report, elements) {
+    if (!elements || !elements.dashRepo) {
+      return;
+    }
+    const metrics = report.metrics || {};
+    const summary = report.scanSummary || {};
+    const repo = report.repo || {};
+    const parsed = report.parsed || {};
+    const severity = metrics.findingsBySeverity || {};
+    const repoName =
+      metrics.repository ||
+      repo.full_name ||
+      (parsed.owner && parsed.repo ? `${parsed.owner}/${parsed.repo}` : "Unknown");
+    const modeLabel =
+      metrics.scanModeLabel ||
+      summary.scanModeLabel ||
+      (window.RepoConfig && typeof window.RepoConfig.modeLabel === "function"
+        ? window.RepoConfig.modeLabel(metrics.scanMode || summary.scanMode)
+        : "");
+    setText(elements.dashRepo, repoName);
+    setText(elements.dashBranch, metrics.defaultBranch || repo.default_branch || "Unknown");
+    setText(elements.dashMode, modeLabel || "Quick Scan");
+    setText(
+      elements.dashDuration,
+      formatDuration(
+        metrics.scanDurationMs !== undefined ? metrics.scanDurationMs : report.scanDurationMs
+      )
+    );
+    setText(elements.dashDiscovered, formatNumber(metrics.discovered || summary.discovered || 0));
+    setText(elements.dashSupported, formatNumber(metrics.supported || summary.supported || 0));
+    setText(elements.dashSelected, formatNumber(metrics.selected || summary.selected || 0));
+    setText(elements.dashAnalyzed, formatNumber(metrics.analyzed || summary.analyzed || 0));
+    setText(elements.dashSkipped, formatNumber(metrics.skipped || summary.skipped || 0));
+    setText(elements.dashFailed, formatNumber(metrics.failed || summary.failed || 0));
+    const coverage =
+      metrics.coveragePercent !== undefined
+        ? Number(metrics.coveragePercent) || 0
+        : Number(summary.coveragePercent) || 0;
+    setText(elements.dashCoverage, `${coverage}%`);
+    const languages = Array.isArray(metrics.languagesDetected)
+      ? metrics.languagesDetected
+      : (report.languageList || []).map((language) => language.name).filter(Boolean);
+    setText(elements.dashLanguages, languages.length ? languages.join(", ") : "None detected");
+    setText(
+      elements.dashSeverity,
+      `Critical ${Number(severity.Critical) || 0} · High ${Number(severity.High) || 0} · Medium ${
+        Number(severity.Medium) || 0
+      } · Low ${Number(severity.Low) || 0} · Informational ${Number(severity.Informational) || 0} (total ${
+        Number(severity.total) || 0
+      })`
+    );
+    setText(
+      elements.dashCoverageNote,
+      `Coverage = Successfully analysed files / Supported files selected for analysis × 100 (${formatNumber(
+        metrics.analyzed || summary.analyzed || 0
+      )} / ${formatNumber(
+        metrics.selected || summary.selected || 0
+      )} × 100 = ${coverage}%). Coverage is processing coverage, not bug-detection accuracy. Scan mode limits are upper bounds, not guarantees.`
+    );
+  }
+
   function renderScanSummary(report, elements) {
     if (!elements || !elements.scanDiscovered) {
       return;
@@ -308,12 +379,34 @@
     setText(elements.scanSkipped, formatNumber(summary.skipped || 0));
     setText(elements.scanFailed, formatNumber(summary.failed || 0));
     setText(elements.scanCoverage, `${summary.coveragePercent || 0}%`);
+    if (elements.scanDuration) {
+      const durationMs =
+        summary.durationMs !== undefined
+          ? summary.durationMs
+          : report.scanDurationMs !== undefined
+          ? report.scanDurationMs
+          : report.metrics && report.metrics.scanDurationMs;
+      setText(elements.scanDuration, formatDuration(durationMs));
+    }
 
     const lim = summary.limits || {};
     const tree = summary.tree || {};
+    const modeLabel =
+      summary.scanModeLabel ||
+      (window.RepoConfig && typeof window.RepoConfig.modeLabel === "function"
+        ? window.RepoConfig.modeLabel(summary.scanMode)
+        : "") ||
+      "";
     let note =
-      `${formatNumber(summary.analyzed || 0)} of ${formatNumber(summary.supported || 0)} supported source file(s) analyzed (${summary.coveragePercent || 0}% of supported source files; ${summary.discoveredCoveragePercent || 0}% of all discovered files). ` +
-      `Scan limits: ${lim.maxFiles || 0} files, ${Math.round((lim.maxFileBytes || 0) / 1000)} KB per file, ${Math.round((lim.maxTotalChars || 0) / 1000)}K total characters.`;
+      `${formatNumber(summary.analyzed || 0)} of ${formatNumber(
+        summary.selected || 0
+      )} selected supported source file(s) analyzed (${summary.coveragePercent || 0}% of selected supported source files; ${formatNumber(
+        summary.supported || 0
+      )} supported source files exist in the tree; ${summary.discoveredCoveragePercent || 0}% of all discovered files). ` +
+      `Coverage = Successfully analysed files / Supported files selected for analysis × 100. Coverage is processing coverage, not bug-detection accuracy. ` +
+      `${modeLabel ? `Scan mode: ${modeLabel}. ` : ""}Scan limits are upper bounds, not guarantees: ${lim.maxFiles || 0} files, ${Math.round(
+        (lim.maxFileBytes || 0) / 1000
+      )} KB per file, ${Math.round((lim.maxTotalChars || 0) / 1000)}K total characters.`;
     if (tree.mode) {
       note += ` File tree discovery: ${tree.mode}, ${tree.entries || 0} entries, ${tree.requests || 0} request(s)${tree.errors ? `, ${tree.errors} error(s)` : ""}${tree.truncated ? ", truncated so coverage may be partial" : ""}${tree.entryLimitReached ? ", entry limit reached" : ""}${tree.rateLimited ? ", rate limit hit during directory walk" : ""}.`;
     }
@@ -404,13 +497,13 @@
     } else if (analysis.collectionFailed) {
       parts.push("Source files could not be collected for this run, so no language analyzers were executed.");
     } else {
-      const supported = summary
-        ? summary.supported
-        : analysis.totalSourceFiles || analysis.filesAnalyzed;
+      const selected = summary
+        ? summary.selected
+        : analysis.filesSelected || analysis.totalSourceFiles || analysis.filesAnalyzed;
       const coveragePercent = summary
         ? summary.coveragePercent
-        : supported > 0
-        ? Math.round((analysis.filesAnalyzed / supported) * 1000) / 10
+        : selected > 0
+        ? Math.round((analysis.filesAnalyzed / selected) * 1000) / 10
         : 0;
       const lim = (summary && summary.limits) || {
         maxFiles: analysis.fileLimit,
@@ -418,7 +511,9 @@
         maxTotalChars: analysis.charsLimit,
       };
       parts.push(
-        `Inspected ${formatNumber(analysis.filesAnalyzed)} of ${formatNumber(supported)} supported source file(s) (${coveragePercent}% analysis coverage)`
+        `Inspected ${formatNumber(analysis.filesAnalyzed)} of ${formatNumber(
+          selected
+        )} selected supported source file(s) (${coveragePercent}% analysis coverage; coverage is processing coverage, not bug-detection accuracy)`
       );
       if (summary) {
         parts.push(
@@ -592,6 +687,230 @@
         )
       );
     }
+  }
+
+  /* ----------------------------------------------------------------------
+     Architecture map and dependency/config review
+     ---------------------------------------------------------------------- */
+  function appendEmpty(list, text) {
+    if (!list) return;
+    if (list.childElementCount === 0) {
+      list.appendChild(el("li", "ra-empty-inline", text));
+    }
+  }
+
+  function renderArchitecture(report, elements) {
+    if (!elements || !elements.architectureSummary) {
+      return;
+    }
+    const arch = report.architecture || {};
+    const summary =
+      arch.summary ||
+      "Architecture mapping was not available for this run because no supported source text was analysed.";
+    setText(elements.architectureSummary, summary);
+
+    clear(elements.architectureEntries);
+    (Array.isArray(arch.entryPoints) ? arch.entryPoints : []).slice(0, 12).forEach((entry) => {
+      const item = el("li", "ra-architecture-item");
+      item.appendChild(el("strong", "", entry.path || "Unknown file"));
+      item.appendChild(
+        el(
+          "span",
+          "ra-architecture-meta",
+          ` — ${entry.reason || "entry point"}${entry.evidence ? ` (${entry.evidence})` : ""}${entry.line ? ` · line ${entry.line}` : ""}`
+        )
+      );
+      elements.architectureEntries.appendChild(item);
+    });
+    appendEmpty(elements.architectureEntries, "No entry points were identified from the analysed files.");
+
+    clear(elements.architectureRoutes);
+    (Array.isArray(arch.routes) ? arch.routes : []).slice(0, 30).forEach((route) => {
+      const item = el("li", "ra-architecture-item");
+      item.appendChild(
+        el(
+          "strong",
+          "",
+          `${route.method || "ROUTE"} ${route.route || route.path || ""}`
+        )
+      );
+      item.appendChild(
+        el(
+          "span",
+          "ra-architecture-meta",
+          ` — ${route.path || "unknown file"}${route.line ? `:${route.line}` : ""}`
+        )
+      );
+      elements.architectureRoutes.appendChild(item);
+    });
+    appendEmpty(elements.architectureRoutes, "No route-like definitions were detected.");
+
+    clear(elements.architectureModules);
+    const modules = Array.isArray(arch.modules) ? arch.modules : [];
+    const edges = Array.isArray(arch.localDependencies) ? arch.localDependencies : [];
+    const inferredBy = arch.importedBy && typeof arch.importedBy === "object" ? arch.importedBy : {};
+    modules.slice(0, 16).forEach((mod) => {
+      const item = el("li", "ra-architecture-item");
+      const path = mod.path || mod.module || "Unknown module";
+      item.appendChild(el("strong", "", path));
+      const importedByList = Array.isArray(inferredBy[path]) ? inferredBy[path] : [];
+      item.appendChild(
+        el(
+          "span",
+          "ra-architecture-meta",
+          ` — ${mod.role || "module"}${mod.summary ? `: ${mod.summary}` : ""}${
+            importedByList.length ? ` · imported by ${importedByList.slice(0, 4).join(", ")}${importedByList.length > 4 ? ", …" : ""}` : ""
+          }`
+        )
+      );
+      elements.architectureModules.appendChild(item);
+    });
+    edges.slice(0, 12).forEach((edge) => {
+      const item = el("li", "ra-architecture-item ra-architecture-edge");
+      item.appendChild(
+        el(
+          "span",
+          "",
+          `${edge.from}:${edge.line || "?"} imports ${edge.specifier || edge.to} → ${edge.to}`
+        )
+      );
+      elements.architectureModules.appendChild(item);
+    });
+    if (modules.length === 0 && edges.length === 0) {
+      elements.architectureModules.appendChild(
+        el("li", "ra-empty-inline", "No local module relationships were confirmed from import statements.")
+      );
+    } else if (modules.length === 0) {
+      // still show an explanatory line if only edges exist
+    }
+
+    clear(elements.architectureMissing);
+    const missing = Array.isArray(arch.missingReferences) ? arch.missingReferences : [];
+    missing.slice(0, 20).forEach((item) => {
+      elements.architectureMissing.appendChild(
+        el(
+          "li",
+          "ra-architecture-item",
+          `${item.path || "unknown file"}${item.line ? `:${item.line}` : ""} → ${item.specifier || "unresolved reference"}`
+        )
+      );
+    });
+    appendEmpty(
+      elements.architectureMissing,
+      "No unresolved local import or include references were detected in the analysed files."
+    );
+
+    setText(
+      elements.architectureLimitations,
+      arch.limitations ||
+        "Architecture mapping is conservative: external packages are not resolved, build aliases may be omitted, and relationships are only reported when an import statement or manifest field supports them."
+    );
+  }
+
+  function renderDependencyReview(report, elements) {
+    if (!elements || !elements.dependencyManifests) {
+      return;
+    }
+    const dep =
+      report.dependencyReview ||
+      (report.config && report.config.dependencyReview) ||
+      null;
+    if (!dep) {
+      const message = "Dependency review data was not available for this run.";
+      clear(elements.dependencyManifests);
+      elements.dependencyManifests.appendChild(el("li", "ra-empty-inline", message));
+      clear(elements.dependencyMissing);
+      elements.dependencyMissing.appendChild(el("li", "ra-empty-inline", "No data."));
+      clear(elements.dependencySuspicious);
+      elements.dependencySuspicious.appendChild(el("li", "ra-empty-inline", "No data."));
+      clear(elements.dependencyEnv);
+      elements.dependencyEnv.appendChild(el("li", "ra-empty-inline", "No data."));
+      setText(elements.dependencyOutdated, "");
+      return;
+    }
+
+    clear(elements.dependencyManifests);
+    (Array.isArray(dep.manifests) ? dep.manifests : []).forEach((item) => {
+      elements.dependencyManifests.appendChild(
+        el(
+          "li",
+          "ra-dependency-item",
+          `${item.path || "manifest"} (${item.ecosystem || "unknown ecosystem"}): ${item.detail || "parsed"}`
+        )
+      );
+    });
+    appendEmpty(
+      elements.dependencyManifests,
+      "No supported dependency manifests (package.json, requirements.txt, pyproject.toml, pom.xml, Cargo.toml, go.mod, composer.json, Gemfile) were found."
+    );
+
+    clear(elements.dependencyMissing);
+    (Array.isArray(dep.missingDependencies) ? dep.missingDependencies : []).forEach((item) => {
+      elements.dependencyMissing.appendChild(
+        el(
+          "li",
+          "ra-dependency-item",
+          `${item.name || "dependency"} — observed at ${item.evidence || `${item.path || "unknown"}:${item.line || "?"}`}; no matching declaration found in ${item.manifest || "the manifest list"}. This may be a transitive dependency, workspace package or real omission, so verify manually.`
+        )
+      );
+    });
+    appendEmpty(
+      elements.dependencyMissing,
+      "No possible undeclared dependencies were flagged by the conservative import-vs-manifest comparison."
+    );
+
+    clear(elements.dependencySuspicious);
+    (Array.isArray(dep.suspiciousConfig) ? dep.suspiciousConfig : []).forEach((item) => {
+      elements.dependencySuspicious.appendChild(
+        el(
+          "li",
+          "ra-dependency-item",
+          `${item.path || "config"}${item.line ? `:${item.line}` : ""} — ${item.message || "Suspicious configuration pattern"} Evidence (redacted): ${item.evidence || "(redacted)"}`
+        )
+      );
+    });
+    appendEmpty(
+      elements.dependencySuspicious,
+      "No suspicious hardcoded-secret or dangerous configuration patterns were flagged in the scanned config text."
+    );
+
+    clear(elements.dependencyEnv);
+    const envVars = Array.isArray(dep.envVarsReferenced) ? dep.envVarsReferenced : [];
+    if (envVars.length > 0) {
+      const sample = envVars.slice(0, 12).map((item) => {
+        const name = typeof item === "string" ? item : item.name || "";
+        const where = item && item.path ? ` (${item.path}${item.line ? `:${item.line}` : ""})` : "";
+        return `${name}${where}`;
+      });
+      elements.dependencyEnv.appendChild(
+        el("li", "ra-dependency-item", `Referenced environment variables (names only): ${sample.join(", ")}${envVars.length > 12 ? ", …" : ""}.`)
+      );
+    } else {
+      elements.dependencyEnv.appendChild(
+        el("li", "ra-empty-inline", "No environment variable references were detected in scanned files and config text.")
+      );
+    }
+    elements.dependencyEnv.appendChild(
+      el(
+        "li",
+        "ra-dependency-item",
+        dep.missingEnvExample
+          ? "No .env.example, .env.sample or .env.template file was found in the tree even though environment variables are referenced. Manual verification is recommended."
+          : "An environment example/template file was found, or no environment variables needed documenting."
+      )
+    );
+
+    const outdated = Array.isArray(dep.outdatedDependencies) ? dep.outdatedDependencies : [];
+    let outdatedText =
+      dep.outdatedCheck ||
+      "Outdated dependency versions were not checked against a package registry, so no dependency is claimed to be outdated.";
+    if (outdated.length > 0) {
+      outdatedText += ` Verified outdated entries: ${outdated
+        .slice(0, 8)
+        .map((item) => (typeof item === "string" ? item : `${item.name || "dependency"} ${item.current || ""} → ${item.latest || ""}`))
+        .join(", ")}.`;
+    }
+    setText(elements.dependencyOutdated, outdatedText);
   }
 
   /* ----------------------------------------------------------------------
@@ -1173,8 +1492,11 @@
     buildBlobUrl,
     renderHeader,
     renderOverview,
+    renderDashboard,
     renderScanSummary,
     renderCoverage,
+    renderArchitecture,
+    renderDependencyReview,
     renderTree,
     renderTreeMeta,
     toggleFolder,

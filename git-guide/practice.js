@@ -21,14 +21,22 @@
       note: "Beginner: every step is guided. Each exercise has three hints, and the last hint shows the exact command.",
     },
     practice: {
-      label: "Practice",
-      note: "Practice: short tasks with fewer hints. You get two nudges — try to recall the command yourself.",
+      label: "Intermediate",
+      note: "Intermediate: short tasks with fewer hints. You get two nudges — try to recall the command yourself.",
     },
     challenge: {
-      label: "Challenge",
-      note: "Challenge: a small independent command sequence with one strategy hint. Combine several commands on your own.",
+      label: "Advanced",
+      note: "Advanced: independent multi-command sequences with one strategy hint. Chain commands with && or run them step by step.",
     },
   };
+
+  const STAGES = [
+    { id: 1, title: "Stage 1: Git fundamentals", lessons: ["init", "status", "log"] },
+    { id: 2, title: "Stage 2: Basic Git commands", lessons: ["add", "commit"] },
+    { id: 3, title: "Stage 3: Branching and merging", lessons: ["branch", "merge"] },
+    { id: 4, title: "Stage 4: GitHub collaboration", lessons: ["clone", "pull", "push"] },
+    { id: 5, title: "Stage 5: Open-source workflow", capstone: true },
+  ];
 
   const COMMANDS = [
     { id: "init", command: "git init", label: "Start a repository" },
@@ -2479,6 +2487,7 @@
       correctAttempts: 0,
       commandCounts: {},
       lastExercise: null,
+      capstoneCompleted: false,
     };
   }
 
@@ -2540,6 +2549,8 @@
     ) {
       base.lastExercise = parsed.lastExercise;
     }
+
+    base.capstoneCompleted = Boolean(parsed.capstoneCompleted);
     return base;
   }
 
@@ -2866,6 +2877,70 @@
     updateTabCompletion();
   }
 
+  function computeCurrentStage() {
+    for (let i = 0; i < STAGES.length; i++) {
+      const stage = STAGES[i];
+      if (stage.capstone) {
+        if (!progress.capstoneCompleted) {
+          return stage.title;
+        }
+        continue;
+      }
+      const doneAll = stage.lessons.every(
+        (lessonId) => completedForLesson(lessonId) === 3
+      );
+      if (!doneAll) {
+        return stage.title;
+      }
+    }
+    return "All 5 stages complete!";
+  }
+
+  let resetArmed = false;
+  let resetTimer = null;
+
+  function disarmResetProgress() {
+    resetArmed = false;
+    if (resetTimer !== null) {
+      window.clearTimeout(resetTimer);
+      resetTimer = null;
+    }
+    if (refs.resetProgressBtn) {
+      refs.resetProgressBtn.textContent = "Reset progress";
+      refs.resetProgressBtn.classList.remove("is-armed");
+    }
+  }
+
+  function handleResetProgress() {
+    if (!resetArmed) {
+      resetArmed = true;
+      if (refs.resetProgressBtn) {
+        refs.resetProgressBtn.textContent = "Click again to confirm reset";
+        refs.resetProgressBtn.classList.add("is-armed");
+      }
+      announce("Click Reset progress again within 5 seconds to erase saved progress.");
+      resetTimer = window.setTimeout(disarmResetProgress, 5000);
+      return;
+    }
+    disarmResetProgress();
+    resetAllProgress();
+  }
+
+  function resetAllProgress() {
+    progress = defaultProgress();
+    saveProgress();
+    if (initialized) {
+      resetExercise(false, false);
+    }
+    if (window.GitCapstone && typeof window.GitCapstone.reset === "function") {
+      window.GitCapstone.reset();
+    }
+    if (initialized) {
+      renderAll();
+      announce("All learning guide progress has been reset.");
+    }
+  }
+
   function renderDashboard() {
     const completedExercises = progress.completedExercises.length;
     const completedLessons = COMMANDS.filter(
@@ -2875,8 +2950,14 @@
     replaceText(refs.statLessons, completedLessons + " / " + LESSON_TOTAL);
     replaceText(refs.statExercises, completedExercises + " / " + EXERCISE_TOTAL);
     replaceText(refs.statAttempts, String(progress.correctAttempts));
+    if (refs.statStage) {
+      replaceText(refs.statStage, computeCurrentStage());
+    }
 
-    const overall = Math.round((completedExercises / EXERCISE_TOTAL) * 100);
+    const totalUnits = EXERCISE_TOTAL + 1;
+    const completedUnits =
+      completedExercises + (progress.capstoneCompleted ? 1 : 0);
+    const overall = Math.round((completedUnits / totalUnits) * 100);
     refs.overallProgress.setAttribute("aria-valuenow", String(overall));
     refs.overallProgress.setAttribute(
       "aria-valuetext",
@@ -2884,6 +2965,9 @@
     );
     refs.overallFill.style.width = overall + "%";
     let message = progressMessage(completedExercises, completedLessons);
+    if (progress.capstoneCompleted) {
+      message = "Amazing work — you completed the full open-source contribution simulation!";
+    }
     if (storageWarned) {
       message += " (Progress saving is unavailable in this browser, so it will last only for this visit.)";
     }
@@ -3419,16 +3503,26 @@
       };
     }
     run.input = input;
-    session.runs.push(run);
+    if (Array.isArray(run.steps) && run.steps.length > 0) {
+      run.steps.forEach((step) => {
+        session.runs.push(step);
+        if (step.ok && COMMAND_IDS.has(step.command)) {
+          progress.commandCounts[step.command] =
+            toCount(progress.commandCounts[step.command]) + 1;
+        }
+      });
+    } else {
+      session.runs.push(run);
+      if (run.ok && COMMAND_IDS.has(run.command)) {
+        progress.commandCounts[run.command] =
+          toCount(progress.commandCounts[run.command]) + 1;
+      }
+    }
     session.historyRuns.push({ input: input, ok: Boolean(run.ok) });
     session.historyIndex = session.historyRuns.length;
     session.draft = "";
 
     appendTerminalOutput(run.output, !run.ok);
-    if (run.ok && COMMAND_IDS.has(run.command)) {
-      progress.commandCounts[run.command] =
-        toCount(progress.commandCounts[run.command]) + 1;
-    }
 
     let goal;
     try {
@@ -3707,6 +3801,8 @@
       statLessons: byId("lg-stat-lessons"),
       statExercises: byId("lg-stat-exercises"),
       statAttempts: byId("lg-stat-attempts"),
+      statStage: byId("lg-stat-stage"),
+      resetProgressBtn: byId("lg-reset-progress"),
       overallProgress: byId("lg-overall-progress"),
       overallFill: byId("lg-overall-progress-fill"),
       progressMessage: byId("lg-progress-message"),
@@ -3731,6 +3827,9 @@
     refs.levels.addEventListener("keydown", handleLevelKeydown);
     refs.historyList.addEventListener("click", handleHistoryClick);
     refs.historyClear.addEventListener("click", clearHistory);
+    if (refs.resetProgressBtn) {
+      refs.resetProgressBtn.addEventListener("click", handleResetProgress);
+    }
     refs.practiceJump.addEventListener("click", () => {
       const lessonId =
         refs.practiceJump.dataset.lesson ||
@@ -3748,7 +3847,13 @@
       return;
     }
     refs = collectRefs();
-    const required = Object.keys(refs).filter((key) => !refs[key]);
+    const optionalKeys = new Set([
+      "statStage",
+      "resetProgressBtn",
+    ]);
+    const required = Object.keys(refs).filter(
+      (key) => !optionalKeys.has(key) && !refs[key]
+    );
     if (required.length) {
       return;
     }
@@ -3765,7 +3870,32 @@
     initialized = true;
   }
 
-  window.GitLearningPractice = Object.freeze({ init });
+  function setCapstoneCompleted(completed) {
+    if (!progress) {
+      progress = loadProgress();
+    }
+    progress.capstoneCompleted = Boolean(completed);
+    saveProgress();
+    if (initialized) {
+      renderDashboard();
+    }
+  }
+
+  function getCapstoneCompleted() {
+    if (!progress) {
+      progress = loadProgress();
+    }
+    return Boolean(progress.capstoneCompleted);
+  }
+
+  window.GitLearningPractice = Object.freeze({
+    init,
+    setCapstoneCompleted,
+    getCapstoneCompleted,
+    resetAllProgress,
+    STAGES,
+    EXERCISES,
+  });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);

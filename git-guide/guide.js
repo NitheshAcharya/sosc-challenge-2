@@ -1613,6 +1613,7 @@
   let stepIndex = 0;
   let replaying = false;
   let replayTimer = null;
+  let playbackSpeed = 1;
   let initialized = false;
 
   let elements = {};
@@ -2170,18 +2171,32 @@
     });
   }
 
+  function getStepDelay() {
+    const speed = Number(playbackSpeed) || 1;
+    return Math.max(300, Math.round(REPLAY_DELAY / speed));
+  }
+
   function updateReplayButton() {
-    if (!elements.replayBtn) {
-      return;
+    if (elements.playPauseBtn) {
+      elements.playPauseLabel.textContent = replaying ? "Pause" : "Play";
+      elements.playPauseBtn.classList.toggle("is-playing", replaying);
+      elements.playPauseBtn.setAttribute("aria-pressed", String(replaying));
+      elements.playPauseBtn.setAttribute(
+        "aria-label",
+        replaying ? "Pause animation" : "Play animation from current step"
+      );
     }
 
-    elements.replayLabel.textContent = replaying ? "Stop replay" : "Replay";
-    elements.replayBtn.classList.toggle("is-playing", replaying);
-    elements.replayBtn.setAttribute("aria-pressed", String(replaying));
-    elements.replayBtn.setAttribute(
-      "aria-label",
-      replaying ? "Stop replaying this lesson" : "Replay this lesson from the start"
-    );
+    if (elements.replayBtn) {
+      elements.replayLabel.textContent = "Replay";
+      elements.replayBtn.classList.toggle("is-playing", replaying);
+      elements.replayBtn.setAttribute("aria-pressed", String(replaying));
+      elements.replayBtn.setAttribute(
+        "aria-label",
+        "Replay this lesson from the start"
+      );
+    }
+
     elements.panel.dataset.playing = String(replaying);
   }
 
@@ -2265,36 +2280,65 @@
       return;
     }
 
-    replayTimer = window.setTimeout(replayTick, REPLAY_DELAY);
+    replayTimer = window.setTimeout(replayTick, getStepDelay());
   }
 
-  function startReplay() {
+  function startPlaybackFrom(startAt) {
     stopReplay();
 
     if (!activeLesson) {
       return;
     }
 
-    stepIndex = 0;
-    renderStep({ announce: true, prefix: "Replaying lesson." });
+    const lastIndex = activeLesson.steps.length - 1;
+    stepIndex = Math.max(0, Math.min(lastIndex, startAt));
+    renderStep({
+      announce: true,
+      prefix: startAt === 0 ? "Replaying lesson." : "Playing lesson.",
+    });
 
-    if (activeLesson.steps.length <= 1) {
+    if (activeLesson.steps.length <= 1 || stepIndex >= lastIndex) {
       return;
     }
 
     replaying = true;
     updateReplayButton();
-    replayTimer = window.setTimeout(replayTick, REPLAY_DELAY);
+    replayTimer = window.setTimeout(replayTick, getStepDelay());
   }
 
-  function handleReplay() {
+  function startReplay() {
+    startPlaybackFrom(0);
+  }
+
+  function handlePlayPause() {
     if (replaying) {
       stopReplay();
-      elements.liveRegion.textContent = "Replay stopped.";
+      elements.liveRegion.textContent = "Animation paused.";
       return;
     }
 
+    const lastIndex = activeLesson ? activeLesson.steps.length - 1 : 0;
+    const resumeAt = stepIndex >= lastIndex ? 0 : stepIndex;
+    startPlaybackFrom(resumeAt);
+  }
+
+  function handleReplay() {
     startReplay();
+  }
+
+  function handleSpeedChange() {
+    if (!elements.speedSelect) {
+      return;
+    }
+    const next = Number(elements.speedSelect.value);
+    if (Number.isFinite(next) && next > 0) {
+      playbackSpeed = next;
+    }
+    if (replaying) {
+      clearReplayTimer();
+      replayTimer = window.setTimeout(replayTick, getStepDelay());
+    }
+    elements.liveRegion.textContent = `Animation speed set to ${playbackSpeed}x.`;
   }
 
   function handleTabKeydown(event) {
@@ -2365,8 +2409,11 @@
       prevBtn: document.getElementById("lg-prev"),
       nextBtn: document.getElementById("lg-next"),
       resetBtn: document.getElementById("lg-reset"),
+      playPauseBtn: document.getElementById("lg-play-pause"),
+      playPauseLabel: document.getElementById("lg-play-pause-label"),
       replayBtn: document.getElementById("lg-replay"),
       replayLabel: document.getElementById("lg-replay-label"),
+      speedSelect: document.getElementById("lg-speed"),
       beforeBox: document.getElementById("lg-before-box"),
       afterBox: document.getElementById("lg-after-box"),
       beforeText: document.getElementById("lg-before-text"),
@@ -2448,7 +2495,13 @@
     elements.prevBtn.addEventListener("click", goToPreviousStep);
     elements.nextBtn.addEventListener("click", goToNextStep);
     elements.resetBtn.addEventListener("click", resetLesson);
+    if (elements.playPauseBtn) {
+      elements.playPauseBtn.addEventListener("click", handlePlayPause);
+    }
     elements.replayBtn.addEventListener("click", handleReplay);
+    if (elements.speedSelect) {
+      elements.speedSelect.addEventListener("change", handleSpeedChange);
+    }
 
     initialized = true;
 

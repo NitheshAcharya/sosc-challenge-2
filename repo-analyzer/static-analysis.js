@@ -190,6 +190,7 @@
       treeAvailable: false,
       findings: [],
       counts: { error: 0, warning: 0, info: 0, total: 0 },
+      severityCounts: { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0, total: 0 },
       classificationCounts: {
         "confirmed-error": 0,
         "potential-bug": 0,
@@ -237,9 +238,26 @@
   function countBySeverity(findings) {
     const counts = { error: 0, warning: 0, info: 0, total: findings.length };
     findings.forEach((finding) => {
-      if (finding.severity === "error") counts.error += 1;
-      else if (finding.severity === "info") counts.info += 1;
+      const key = utils && typeof utils.severityKeyFor === "function"
+        ? utils.severityKeyFor(finding)
+        : finding.severity === "error" || finding.severity === "info"
+        ? finding.severity
+        : "warning";
+      if (key === "error") counts.error += 1;
+      else if (key === "info") counts.info += 1;
       else counts.warning += 1;
+    });
+    return counts;
+  }
+
+  function countBySeverityLevels(findings) {
+    if (utils && typeof utils.countBySeverityLevels === "function") {
+      return utils.countBySeverityLevels(findings);
+    }
+    const counts = { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0, total: findings.length };
+    findings.forEach((finding) => {
+      const level = finding && finding.severity ? finding.severity : "Medium";
+      counts[level] = (counts[level] || 0) + 1;
     });
     return counts;
   }
@@ -425,8 +443,11 @@
     skipped.charLimit += analysisCharLimitSkipped;
     skipped.totalLimit = skipped.fileLimit + skipped.charLimit;
 
-    /* Sort and apply per-rule + total caps. */
-    const sorted = utils.sortFindings(rawFindings);
+    /* Deduplicate, sort and apply per-rule + total caps. */
+    const uniqueFindings = utils && typeof utils.dedupeFindings === "function"
+      ? utils.dedupeFindings(rawFindings)
+      : rawFindings;
+    const sorted = utils.sortFindings(uniqueFindings);
     const ruleCounts = new Map();
     const capped = [];
     let truncated = false;
@@ -448,6 +469,7 @@
     }
 
     const counts = countBySeverity(capped);
+    const severityCounts = countBySeverityLevels(capped);
     const classificationCounts = {
       "confirmed-error": 0,
       "potential-bug": 0,
@@ -480,8 +502,11 @@
       }
       const bucket = perFile[finding.path];
       bucket.count += 1;
-      if (finding.severity === "error") bucket.error += 1;
-      else if (finding.severity === "info") bucket.info += 1;
+      const legacySeverity = utils && typeof utils.severityKeyFor === "function"
+        ? utils.severityKeyFor(finding)
+        : finding.severity;
+      if (legacySeverity === "error") bucket.error += 1;
+      else if (legacySeverity === "info") bucket.info += 1;
       else bucket.warning += 1;
       bucket.findings.push(finding);
     });
@@ -563,8 +588,8 @@
       ? totalSourceFiles
       : Math.max(0, filesSelected + selectionSkipped.excluded + selectionSkipped.oversize + selectionSkipped.minified + selectionSkipped.binary + selectionSkipped.fileLimit + selectionSkipped.charLimit);
     const analyzedCount = analyzedFiles.length;
-    const coveragePercent = supported > 0
-      ? Math.round((analyzedCount / supported) * 1000) / 10
+    const coveragePercent = filesSelected > 0
+      ? Math.round((analyzedCount / filesSelected) * 1000) / 10
       : 0;
     const discoveredCoveragePercent = discovered > 0
       ? Math.round((analyzedCount / discovered) * 1000) / 10
@@ -663,6 +688,16 @@
       failed: failedFetch,
       coveragePercent,
       discoveredCoveragePercent,
+      coverageFormula:
+        "Coverage = Successfully analysed files / Supported files selected for analysis \u00d7 100",
+      coverageNote:
+        "Coverage is processing coverage of the selected supported source files, not bug-detection accuracy.",
+      scanMode: typeof info.scanMode === "string" ? info.scanMode : "",
+      scanModeLabel: typeof info.scanModeLabel === "string" ? info.scanModeLabel : "",
+      selectedPriorityCounts:
+        info.selectedPriorityCounts && typeof info.selectedPriorityCounts === "object"
+          ? info.selectedPriorityCounts
+          : {},
       selectionSkipped: Object.assign({}, selectionSkipped),
       selectionSkippedTotal: selectionTotal,
       analysisSkipped: Object.assign({}, analysisSkipped),
@@ -699,6 +734,7 @@
       treeAvailable,
       findings: capped,
       counts,
+      severityCounts,
       classificationCounts,
       categories,
       toolsExecuted,

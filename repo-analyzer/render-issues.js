@@ -41,6 +41,30 @@
   };
 
   const CODE_FILTERS = ["all", "error", "warning", "info"];
+  const SEVERITY_LEVELS = ["Critical", "High", "Medium", "Low", "Informational"];
+
+  function severityKeyOf(finding) {
+    if (window.RepoCodeUtils && typeof window.RepoCodeUtils.severityKeyFor === "function") {
+      return window.RepoCodeUtils.severityKeyFor(finding);
+    }
+    if (finding && (finding.severityKey === "error" || finding.severityKey === "warning" || finding.severityKey === "info")) {
+      return finding.severityKey;
+    }
+    const raw = String((finding && finding.severity) || "warning").toLowerCase();
+    return raw === "error" || raw === "info" ? raw : "warning";
+  }
+
+  function severityLevelOf(finding) {
+    if (window.RepoCodeUtils && typeof window.RepoCodeUtils.normalizeSeverity === "function") {
+      return window.RepoCodeUtils.normalizeSeverity(finding && finding.severity);
+    }
+    const raw = String((finding && finding.severity) || "medium").toLowerCase();
+    if (raw === "critical") return "Critical";
+    if (raw === "high" || raw === "error") return "High";
+    if (raw === "low") return "Low";
+    if (raw === "informational" || raw === "info") return "Informational";
+    return "Medium";
+  }
 
   const CLASSIFICATION_LABELS = {
     "confirmed-error": "Confirmed error",
@@ -60,6 +84,7 @@
 
   const DEFAULT_CODE_FILTERS = Object.freeze({
     severity: "all",
+    level: "all",
     language: "all",
     file: "all",
     classification: "all",
@@ -69,6 +94,7 @@
     if (typeof filter === "string") {
       return {
         severity: SEVERITY_FILTERS_SAFE(filter),
+        level: "all",
         language: "all",
         file: "all",
         classification: "all",
@@ -77,6 +103,11 @@
     const source = filter && typeof filter === "object" ? filter : {};
     return {
       severity: SEVERITY_FILTERS_SAFE(source.severity),
+      level:
+        typeof source.level === "string" &&
+        (source.level === "all" || SEVERITY_LEVELS.indexOf(source.level) !== -1)
+          ? source.level
+          : "all",
       language: typeof source.language === "string" && source.language ? source.language : "all",
       file: typeof source.file === "string" && source.file ? source.file : "all",
       classification:
@@ -220,10 +251,13 @@
       const supportedCount = scanSummary
         ? scanSummary.supported
         : analysis.totalSourceFiles;
+      const selectedCount = scanSummary
+        ? scanSummary.selected
+        : analysis.filesSelected || supportedCount;
       const coveragePercent = scanSummary
         ? scanSummary.coveragePercent
-        : supportedCount > 0
-        ? Math.round((analysis.filesAnalyzed / supportedCount) * 1000) / 10
+        : selectedCount > 0
+        ? Math.round((analysis.filesAnalyzed / selectedCount) * 1000) / 10
         : 0;
       const lim = (scanSummary && scanSummary.limits) || {
         maxFiles: analysis.fileLimit,
@@ -232,8 +266,8 @@
       };
 
       summary =
-        `Analyzed ${analysis.filesAnalyzed} of ${supportedCount} supported source file(s) (${coveragePercent}% coverage)` +
-        ` (limits: ${lim.maxFiles} files, ${Math.round((lim.maxFileBytes || 0) / 1000)} KB/file, ${Math.round((lim.maxTotalChars || 0) / 1000)}K characters per run). ` +
+        `Analyzed ${analysis.filesAnalyzed} of ${selectedCount} selected supported source file(s) (${coveragePercent}% coverage of selected files; ${supportedCount} supported in tree)` +
+        ` (limits are upper bounds, not guarantees: ${lim.maxFiles} files, ${Math.round((lim.maxFileBytes || 0) / 1000)} KB/file, ${Math.round((lim.maxTotalChars || 0) / 1000)}K characters per run). ` +
         `Found ${counts.error} error(s), ${counts.warning} warning(s) and ${counts.info} info item(s): ` +
         `${classificationCounts["confirmed-error"]} confirmed error(s), ` +
         `${classificationCounts["potential-bug"]} potential bug(s), ` +
@@ -245,9 +279,11 @@
       if (scanSummary) {
         summary +=
           ` Repository scan summary: ${scanSummary.discovered} file(s) discovered, ` +
-          `${scanSummary.supported} supported, ${scanSummary.analyzed} analyzed, ` +
+          `${scanSummary.supported} supported, ${scanSummary.selected} selected, ${scanSummary.analyzed} analyzed, ` +
           `${scanSummary.skipped} skipped, ${scanSummary.failed} failed to download.`;
       }
+      summary +=
+        " Coverage = Successfully analysed files / Supported files selected for analysis × 100; it measures processing coverage, not bug-detection accuracy.";
 
       if (analysis.truncated) {
         summary += ` Showing ${findings.length} of ${analysis.totalBeforeCaps} matched finding(s).`;
@@ -281,7 +317,7 @@
           `${failedTotal} selected source file(s) could not be read from GitHub's raw content host` +
           `${analysis.rateLimited ? " (a rate limit or access restriction was reported)" : ""}, so the code-level findings above are partial.`;
         if (analysis.scanSummary) {
-          notice += ` Analysis coverage is ${analysis.scanSummary.coveragePercent}% of ${analysis.scanSummary.supported} supported source file(s).`;
+          notice += ` Analysis coverage is ${analysis.scanSummary.coveragePercent}% of ${analysis.scanSummary.selected} selected supported source file(s).`;
         }
       } else if (analysis.rateLimited) {
         notice =
@@ -399,10 +435,30 @@
       select.value = activeFilters.classification;
     }
 
+    if (elements.codeLevelFilter) {
+      const select = elements.codeLevelFilter;
+      const levelCounts = { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0 };
+      findings.forEach((finding) => {
+        const level = severityLevelOf(finding);
+        levelCounts[level] = (levelCounts[level] || 0) + 1;
+      });
+      Array.from(select.options || []).forEach((option) => {
+        if (option.value === "all") {
+          option.textContent = `All severity levels (${findings.length})`;
+        } else if (levelCounts[option.value] !== undefined) {
+          option.textContent = `${option.value} (${levelCounts[option.value]})`;
+        }
+      });
+      select.value = activeFilters.level;
+    }
+
     clear(elements.codeList);
 
     const visibleFindings = findings.filter((finding) => {
-      if (activeFilters.severity !== "all" && finding.severity !== activeFilters.severity) {
+      if (activeFilters.severity !== "all" && severityKeyOf(finding) !== activeFilters.severity) {
+        return false;
+      }
+      if (activeFilters.level !== "all" && severityLevelOf(finding) !== activeFilters.level) {
         return false;
       }
       if (activeFilters.language !== "all" && (finding.language || "unknown") !== activeFilters.language) {
@@ -450,11 +506,12 @@
         elements.codeEmpty.hidden = false;
         elements.codeEmpty.textContent =
           activeFilters.severity === "all" &&
+          activeFilters.level === "all" &&
           activeFilters.language === "all" &&
           activeFilters.file === "all" &&
           activeFilters.classification === "all"
             ? "No code-level findings were recorded for this run."
-            : "No findings match the selected severity, language, file and finding-category filters. Choose All in the filters to see the other findings.";
+            : "No findings match the selected severity, severity level, language, file and finding-category filters. Choose All in the filters to see the other findings.";
       }
       return;
     }
@@ -466,12 +523,12 @@
     elements.codeList.hidden = false;
 
     visibleFindings.forEach((finding) => {
-      const severity = finding.severity === "error" || finding.severity === "info"
-        ? finding.severity
-        : "warning";
+      const severity = severityKeyOf(finding);
+      const severityLevel = severityLevelOf(finding);
       const classification = classificationFor(finding);
       const item = el("li", "ra-code-item");
       item.dataset.severity = severity;
+      item.dataset.level = severityLevel;
       item.dataset.rule = finding.rule || "";
       item.dataset.language = finding.language || "";
       item.dataset.path = finding.path || "";
@@ -479,6 +536,13 @@
 
       const head = el("div", "ra-code-item-head");
       head.appendChild(el("span", `ra-sev ra-sev--${severity}`, SEVERITY_LABELS[severity]));
+      head.appendChild(
+        el(
+          "span",
+          `ra-level-badge ra-level-badge--${severityLevel.toLowerCase()}`,
+          `${severityLevel} · ${finding.confidence || "medium"} confidence`
+        )
+      );
       head.appendChild(
         el("span", `ra-class-badge ra-class-badge--${classification}`, CLASSIFICATION_LABELS[classification])
       );
@@ -536,6 +600,19 @@
 
       item.appendChild(el("p", "ra-code-message", finding.message || ""));
 
+      if (finding.beginnerExplanation) {
+        const explanation = el("p", "ra-code-explanation");
+        explanation.appendChild(el("strong", "", "What this means: "));
+        explanation.appendChild(document.createTextNode(finding.beginnerExplanation));
+        item.appendChild(explanation);
+      }
+      if (finding.whyItMatters) {
+        const why = el("p", "ra-code-why");
+        why.appendChild(el("strong", "", "Why it matters: "));
+        why.appendChild(document.createTextNode(finding.whyItMatters));
+        item.appendChild(why);
+      }
+
       if (Array.isArray(finding.context) && finding.context.length > 0) {
         const firstLine = finding.context[0].line;
         const lastLine = finding.context[finding.context.length - 1].line;
@@ -574,6 +651,15 @@
         suggestion.appendChild(document.createTextNode(finding.suggestion));
         item.appendChild(suggestion);
       }
+      if (
+        finding.suggestedCorrection &&
+        finding.suggestedCorrection !== finding.suggestion
+      ) {
+        const correction = el("p", "ra-code-correction");
+        correction.appendChild(el("strong", "", "Suggested correction: "));
+        correction.appendChild(document.createTextNode(finding.suggestedCorrection));
+        item.appendChild(correction);
+      }
 
       const metaParts = [];
       if (finding.line) {
@@ -586,6 +672,16 @@
       metaParts.push(`confidence: ${finding.confidence || "medium"}`);
       metaParts.push(`file: ${finding.fileName || finding.path}`);
       item.appendChild(el("p", "ra-code-meta", metaParts.join(" \u00b7 ")));
+      item.appendChild(
+        el(
+          "p",
+          "ra-code-review",
+          `Severity: ${severityLevel} · Review status: ${
+            finding.reviewLabel ||
+            (finding.confirmed ? "Confirmed by rule" : "Manual review needed")
+          } · Category: ${CATEGORY_LABELS[finding.category] || finding.category || "Check"}`
+        )
+      );
       if (finding.detectionMethod) {
         item.appendChild(
           el("p", "ra-code-detection", `Detection method: ${finding.detectionMethod}`)
@@ -897,6 +993,80 @@
     }
   }
 
+  function renderInferredOpportunities(report, elements) {
+    if (!elements || !elements.inferredList || !elements.inferredSection) {
+      return;
+    }
+    const finder = report.contributionFinder || null;
+    const opportunities = finder && Array.isArray(finder.inferredOpportunities)
+      ? finder.inferredOpportunities
+      : [];
+    if (!finder || opportunities.length === 0) {
+      elements.inferredSection.hidden = true;
+      clear(elements.inferredList);
+      setText(elements.inferredMeta, "");
+      return;
+    }
+    elements.inferredSection.hidden = false;
+    setText(
+      elements.inferredMeta,
+      `${opportunities.length} inferred opportunity item(s). These are NOT GitHub issues: each comes from evidence in this analysis and needs manual verification. GitHub issues and their real labels are listed separately above.`
+    );
+    clear(elements.inferredList);
+    opportunities.forEach((item) => {
+      const li = el("li", "ra-inferred-item");
+      const head = el("div", "ra-inferred-head");
+      head.appendChild(el("strong", "ra-inferred-title", item.title || "Inferred opportunity"));
+      head.appendChild(
+        el(
+          "span",
+          "ra-tag ra-tag--neutral",
+          item.kind === "manual-review" ? "Manual review area" : item.kind || "Opportunity"
+        )
+      );
+      if (item.beginnerFriendly) {
+        head.appendChild(el("span", "ra-tag ra-tag--good", "Beginner-friendly (inferred)"));
+      }
+      li.appendChild(head);
+      if (item.detail) li.appendChild(el("p", "ra-inferred-detail", item.detail));
+      if (item.evidence) {
+        const evidence = el("p", "ra-inferred-evidence");
+        evidence.appendChild(el("strong", "", "Evidence: "));
+        evidence.appendChild(document.createTextNode(item.evidence));
+        li.appendChild(evidence);
+      }
+      if (item.path) {
+        const location = el("p", "ra-inferred-location");
+        location.appendChild(el("strong", "", "Location: "));
+        location.appendChild(
+          document.createTextNode(`${item.path}${item.line ? `:${item.line}` : ""}`)
+        );
+        li.appendChild(location);
+      }
+      li.appendChild(
+        el(
+          "p",
+          "ra-inferred-meta",
+          `Confidence: ${item.confidence || "medium"} · ${item.requiresManualReview === false ? "Confirmed by rule" : "Manual review needed"} · Source: inferred from analyzer evidence (not a GitHub issue)`
+        )
+      );
+      if (Array.isArray(item.skillsRequired) && item.skillsRequired.length > 0) {
+        const skills = el("p", "ra-inferred-skills");
+        skills.appendChild(el("strong", "", "Skills that help: "));
+        skills.appendChild(document.createTextNode(item.skillsRequired.join(", ")));
+        li.appendChild(skills);
+      }
+      if (Array.isArray(item.firstSteps) && item.firstSteps.length > 0) {
+        const steps = el("ol", "ra-inferred-steps");
+        item.firstSteps.slice(0, 5).forEach((step) => {
+          steps.appendChild(el("li", "", step));
+        });
+        li.appendChild(steps);
+      }
+      elements.inferredList.appendChild(li);
+    });
+  }
+
   /* ----------------------------------------------------------------------
      Contribution Assistant (one selected issue)
      ---------------------------------------------------------------------- */
@@ -1045,6 +1215,7 @@
     renderIssues,
     renderCodeFindings,
     renderOpportunities,
+    renderInferredOpportunities,
     renderAssistant,
     renderAssistantEmpty,
   });

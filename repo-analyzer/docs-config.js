@@ -338,18 +338,41 @@
     const data = input || {};
     const entries = Array.isArray(data.entries) ? data.entries : [];
     const contents = data.configContents || {};
+    const sourceFiles = Array.isArray(data.sourceFiles) ? data.sourceFiles : [];
+    const externalDependencies = Array.isArray(data.externalDependencies)
+      ? data.externalDependencies
+      : [];
     const treeAvailable = data.treeAvailable !== false;
     const blobs = entries.filter((entry) => entry && entry.type === "file" && entry.path);
     const concerns = [];
     const facts = [];
+    const utils = window.RepoCodeUtils || null;
+    const redact = (value) =>
+      utils && typeof utils.redactSensitiveText === "function"
+        ? utils.redactSensitiveText(String(value === null || value === undefined ? "" : value))
+        : String(value === null || value === undefined ? "" : value);
+    const dependencyReview = {
+      ecosystems: [],
+      manifests: [],
+      declaredCount: 0,
+      missingDependencies: [],
+      suspiciousConfig: [],
+      envVarsReferenced: [],
+      missingEnvExample: false,
+      outdatedDependencies: [],
+      outdatedCheck:
+        "Outdated dependency versions were not checked because no package-registry or network lookup is performed. No version is claimed to be outdated.",
+    };
 
-    function makeConcern(category, title, detail) {
-      concerns.push({
+    function makeConcern(category, title, detail, extra) {
+      concerns.push(Object.assign({
         category,
         title,
         detail,
         verify: "Heuristic based on file names or configuration text — verify manually.",
-      });
+        confidence: "low",
+        reviewStatus: "manual-review",
+      }, extra || {}));
     }
 
     if (!treeAvailable) {
@@ -366,6 +389,7 @@
         requirements: null,
         concerns,
         facts,
+        dependencyReview,
         treeAvailable: false,
       };
     }
@@ -685,6 +709,558 @@
       facts.push(`${gemfileEntry.path} declares ${gemCount} Ruby gem(s) for Bundler.`);
     }
 
+    /* ------------------------------------------------------------------
+       Extended dependency and configuration review
+       ------------------------------------------------------------------ */
+    const declared = {
+      npm: new Set(),
+      python: new Set(),
+      go: [],
+      php: new Set(),
+      ruby: new Set(),
+      rust: new Set(),
+      java: new Set(),
+    };
+
+    function normalizePythonName(name) {
+      return String(name || "").toLowerCase().replace(/[_.]+/g, "-");
+    }
+
+    function addManifestInfo(path, ecosystem, detail, extra) {
+      dependencyReview.manifests.push(Object.assign({
+        path,
+        ecosystem,
+        detail,
+      }, extra || {}));
+    }
+
+    const packageRawEntry =
+      rootFiles.find((entry) => basenameOf(entry.path).toLowerCase() === "package.json") ||
+      manifests.find((entry) => basenameOf(entry.path).toLowerCase() === "package.json");
+    if (packageRawEntry && typeof contents[packageRawEntry.path] === "string") {
+      try {
+        const parsedPackage = JSON.parse(contents[packageRawEntry.path]);
+        ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].forEach((field) => {
+          const group = parsedPackage && parsedPackage[field];
+          if (group && typeof group === "object") {
+            Object.keys(group).forEach((name) => declared.npm.add(name.toLowerCase()));
+          }
+        });
+        addManifestInfo(
+          packageRawEntry.path,
+          "JavaScript / Node.js",
+          `${declared.npm.size} declared package name(s) in dependencies, devDependencies, peerDependencies or optionalDependencies.`,
+          { dependencyCount: declared.npm.size }
+        );
+      } catch (error) {
+        // Parsing error already reported above.
+      }
+    }
+
+    const pyprojectRawEntry =
+      rootManifests.find((entry) => basenameOf(entry.path).toLowerCase() === "pyproject.toml") ||
+      manifests.find((entry) => basenameOf(entry.path).toLowerCase() === "pyproject.toml");
+    if (pyprojectRawEntry && typeof contents[pyprojectRawEntry.path] === "string") {
+      const text = contents[pyprojectRawEntry.path];
+      let depCount = 0;
+      let looseCount = 0;
+      let inDependencyBlock = false;
+      let inDependencyArray = false;
+      text.split(/\r?\n/).forEach((rawLine) => {
+        const line = rawLine.replace(/#.*$/, "").trim();
+        if (!line) return;
+        if (inDependencyArray) {
+          const endIdx = line.indexOf("]");
+          const slice = endIdx === -1 ? line : line.slice(0, endIdx);
+          const items = slice.match(/["']([^"']+)["']/g) || [];
+          items.forEach((item) => {
+            const spec = item.slice(1, -1).trim();
+            const nameMatch = /^([A-Za-z0-9_.-]+)/.exec(spec);
+            if (!nameMatch) return;
+            declared.python.add(normalizePythonName(nameMatch[1]));
+            depCount += 1;
+            if (/[=<>!~].*\*/.test(spec) || /@\s*latest/i.test(spec)) looseCount += 1;
+          });
+          if (endIdx !== -1) inDependencyArray = false;
+          return;
+        }
+        if (/^\[tool\.poetry\.(dev-)?dependencies\]$/i.test(line)) {
+          inDependencyBlock = true;
+          return;
+        }
+        if (/^\[/.test(line)) {
+          inDependencyBlock = false;
+          return;
+        }
+        if (inDependencyBlock) {
+          const nameMatch = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
+          if (nameMatch && nameMatch[1].toLowerCase() !== "python") {
+            const key = normalizePythonName(nameMatch[1]);
+            declared.python.add(key);
+            depCount += 1;
+            if (/\*|latest/.test(nameMatch[2])) looseCount += 1;
+          }
+        }
+        const depArrayMatch = /^dependencies\s*=\s*\[(.*)\]\s*$/i.exec(line);
+        if (depArrayMatch) {
+          const items = depArrayMatch[1].match(/["']([^"']+)["']/g) || [];
+          items.forEach((item) => {
+            const spec = item.slice(1, -1).trim();
+            const nameMatch = /^([A-Za-z0-9_.-]+)/.exec(spec);
+            if (!nameMatch) return;
+            declared.python.add(normalizePythonName(nameMatch[1]));
+            depCount += 1;
+            if (/[=<>!~].*\*/.test(spec) || /@\s*latest/i.test(spec)) looseCount += 1;
+          });
+          return;
+        }
+        const depArrayStart = /^dependencies\s*=\s*\[(.*)$/i.exec(line);
+        if (depArrayStart) {
+          const items = depArrayStart[1].match(/["']([^"']+)["']/g) || [];
+          items.forEach((item) => {
+            const spec = item.slice(1, -1).trim();
+            const nameMatch = /^([A-Za-z0-9_.-]+)/.exec(spec);
+            if (!nameMatch) return;
+            declared.python.add(normalizePythonName(nameMatch[1]));
+            depCount += 1;
+            if (/[=<>!~].*\*/.test(spec) || /@\s*latest/i.test(spec)) looseCount += 1;
+          });
+          inDependencyArray = true;
+        }
+      });
+      if (depCount > 0) {
+        facts.push(`${pyprojectRawEntry.path} lists about ${depCount} Python dependency entr${depCount === 1 ? "y" : "ies"}.`);
+        addManifestInfo(
+          pyprojectRawEntry.path,
+          "Python (pyproject.toml)",
+          `${depCount} dependency entr${depCount === 1 ? "y" : "ies"} parsed${looseCount ? `, ${looseCount} using a wildcard/latest style constraint` : ""}.`,
+          { dependencyCount: depCount, looseCount }
+        );
+        if (looseCount > 0) {
+          makeConcern(
+            "dependency",
+            `${looseCount} pyproject.toml dependenc${looseCount === 1 ? "y uses" : "ies use"} a loose version constraint`,
+            "Wildcard or latest constraints can resolve to different versions over time. Prefer a bounded version range when reproducibility matters.",
+            { path: pyprojectRawEntry.path, category: "dependency" }
+          );
+        }
+      } else {
+        addManifestInfo(
+          pyprojectRawEntry.path,
+          "Python (pyproject.toml)",
+          "Parsed pyproject.toml metadata (no runtime dependencies declared in [project.dependencies] or [tool.poetry.dependencies]).",
+          { dependencyCount: 0, looseCount: 0 }
+        );
+      }
+    }
+
+    if (requirements && requirements.total > 0) {
+      const reqEntry = requirementsEntry;
+      if (reqEntry && typeof contents[reqEntry.path] === "string") {
+        contents[reqEntry.path]
+          .split(/\r?\n/)
+          .map((line) => line.replace(/#.*$/, "").trim())
+          .filter((line) => line && !line.startsWith("-") && !line.includes("://"))
+          .forEach((line) => {
+            const nameMatch = /^([A-Za-z0-9_.-]+)/.exec(line);
+            if (nameMatch) declared.python.add(normalizePythonName(nameMatch[1]));
+          });
+      }
+      addManifestInfo(
+        reqEntry ? reqEntry.path : "requirements.txt",
+        "Python (requirements.txt)",
+        `${requirements.total} requirement line(s), ${requirements.pinned} pinned with == and ${requirements.loose} not exactly pinned.`,
+        { dependencyCount: requirements.total, pinned: requirements.pinned, loose: requirements.loose }
+      );
+    }
+
+    const pomEntry =
+      rootManifests.find((entry) => basenameOf(entry.path).toLowerCase() === "pom.xml") ||
+      manifests.find((entry) => basenameOf(entry.path).toLowerCase() === "pom.xml");
+    if (pomEntry && typeof contents[pomEntry.path] === "string") {
+      const text = contents[pomEntry.path];
+      const artifactMatch = /<artifactId>\s*([^<\s]+)\s*<\/artifactId>/i.exec(text);
+      const depBlocks = text.match(/<dependency>[\s\S]*?<\/dependency>/gi) || [];
+      let versionless = 0;
+      depBlocks.forEach((block) => {
+        const artifact = /<artifactId>\s*([^<\s]+)\s*<\/artifactId>/i.exec(block);
+        if (artifact) declared.java.add(artifact[1].toLowerCase());
+        if (!/<version>\s*[^<]+\s*<\/version>/i.test(block)) versionless += 1;
+      });
+      const hasProperties = /<properties>/i.test(text);
+      facts.push(
+        `pom.xml defines ${depBlocks.length} Maven dependency block(s)${artifactMatch ? ` for artifact ${artifactMatch[1]}` : ""}${versionless ? ` (${versionless} without an explicit <version>, which may come from dependencyManagement, properties or a parent POM)` : ""}.`
+      );
+      addManifestInfo(
+        pomEntry.path,
+        "Java (Maven)",
+        `${depBlocks.length} dependency block(s)${versionless ? `, ${versionless} without an explicit version` : ""}${hasProperties ? ", properties block present" : ""}. Version resolution is not verified because Maven is not executed.`,
+        { dependencyCount: depBlocks.length, versionless }
+      );
+    }
+
+    const cargoEntry =
+      rootManifests.find((entry) => basenameOf(entry.path).toLowerCase() === "cargo.toml") ||
+      manifests.find((entry) => basenameOf(entry.path).toLowerCase() === "cargo.toml");
+    if (cargoEntry && typeof contents[cargoEntry.path] === "string") {
+      const text = contents[cargoEntry.path];
+      let section = "";
+      let depCount = 0;
+      let looseCargo = 0;
+      let inTable = false;
+      text.split(/\r?\n/).forEach((rawLine) => {
+        const line = rawLine.replace(/#.*$/, "").trim();
+        if (!line) return;
+        const sec = /^\[([^\]]+)\]$/.exec(line);
+        if (sec) {
+          section = sec[1].toLowerCase();
+          inTable = /(^|\.)(dev-|build-|workspace\.)?dependencies(\.|$)/.test(section);
+          return;
+        }
+        if (!inTable) return;
+        const keyMatch = /^([A-Za-z0-9_-]+)\s*=\s*(.+)$/.exec(line);
+        if (keyMatch) {
+          declared.rust.add(keyMatch[1].toLowerCase());
+          depCount += 1;
+          if (/["']\*["']/.test(keyMatch[2])) looseCargo += 1;
+        } else if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\s*=/.test(line) && section.includes("dependencies")) {
+          // Table-style dependency entry e.g. [dependencies.serde]
+          section = section;
+        }
+      });
+      const tableDeps = text.match(/^\[(?:workspace\.)?(?:dev-|build-)?dependencies\.([A-Za-z0-9_-]+)\]/gm) || [];
+      if (depCount === 0 && tableDeps.length > 0) depCount = tableDeps.length;
+      const lock = lockfiles.some((entry) => basenameOf(entry.path).toLowerCase() === "cargo.lock");
+      facts.push(
+        `Cargo.toml lists about ${depCount} crate dependenc${depCount === 1 ? "y" : "ies"}${lock ? " and a Cargo.lock file is present" : " and no Cargo.lock file was found"}.`
+      );
+      addManifestInfo(
+        cargoEntry.path,
+        "Rust (Cargo)",
+        `${depCount} dependency declaration(s) parsed${looseCargo ? `, ${looseCargo} using a wildcard "*" version` : ""}. Cargo was not executed to resolve or verify versions.`,
+        { dependencyCount: depCount, looseCount: looseCargo }
+      );
+      if (looseCargo > 0) {
+        makeConcern(
+          "dependency",
+          `${looseCargo} Cargo.toml dependenc${looseCargo === 1 ? "y uses" : "ies use"} a wildcard version`,
+          "A wildcard crate version can resolve to any published version. Prefer a bounded version requirement unless the crate is internal.",
+          { path: cargoEntry.path, category: "dependency" }
+        );
+      }
+    }
+
+    if (goModEntry && typeof contents[goModEntry.path] === "string") {
+      const goText = contents[goModEntry.path];
+      let inReq = false;
+      goText.split(/\r?\n/).forEach((line) => {
+        const trimmed = line.replace(/\/\/.*$/, "").trim();
+        if (/^require\s*\($/.test(trimmed)) {
+          inReq = true;
+          return;
+        }
+        if (inReq && trimmed === ")") {
+          inReq = false;
+          return;
+        }
+        const single = /^require\s+(\S+)\s+\S+/.exec(trimmed);
+        const block = inReq ? /^(\S+)\s+\S+/.exec(trimmed) : null;
+        if (single) declared.go.push(single[1]);
+        else if (block) declared.go.push(block[1]);
+      });
+      addManifestInfo(
+        goModEntry.path,
+        "Go modules",
+        `${declared.go.length} direct require line(s) parsed.`,
+        { dependencyCount: declared.go.length }
+      );
+    }
+
+    if (
+      typeof contents === "object" &&
+      rootManifests.some((entry) => basenameOf(entry.path).toLowerCase() === "composer.json")
+    ) {
+      const compEntry = rootManifests.find(
+        (entry) => basenameOf(entry.path).toLowerCase() === "composer.json"
+      );
+      if (compEntry && typeof contents[compEntry.path] === "string") {
+        try {
+          const parsedComposer = JSON.parse(contents[compEntry.path]);
+          ["require", "require-dev"].forEach((field) => {
+            const group = parsedComposer && parsedComposer[field];
+            if (group && typeof group === "object") {
+              Object.keys(group).forEach((name) => {
+                if (name.toLowerCase() !== "php") declared.php.add(name.toLowerCase());
+              });
+            }
+          });
+          addManifestInfo(
+            compEntry.path,
+            "PHP (Composer)",
+            `${declared.php.size} non-PHP package requirement(s) parsed.`,
+            { dependencyCount: declared.php.size }
+          );
+        } catch (error) {
+          // Parse error already recorded.
+        }
+      }
+    }
+
+    const gemfileRawEntry =
+      rootManifests.find((entry) => basenameOf(entry.path).toLowerCase() === "gemfile") ||
+      manifests.find((entry) => basenameOf(entry.path).toLowerCase() === "gemfile");
+    if (gemfileRawEntry && typeof contents[gemfileRawEntry.path] === "string") {
+      const gems = [];
+      contents[gemfileRawEntry.path].split(/\r?\n/).forEach((line) => {
+        const match = /^\s*gem\s+['"]([^'"]+)['"]/.exec(line);
+        if (match) {
+          gems.push(match[1]);
+          declared.ruby.add(match[1].toLowerCase());
+        }
+      });
+      addManifestInfo(
+        gemfileRawEntry.path,
+        "Ruby (Bundler)",
+        `${gems.length} gem declaration(s) parsed.`,
+        { dependencyCount: gems.length }
+      );
+    }
+
+    /* Conservative comparison of observed imports against manifests. When a
+       manifest exists for that ecosystem, an import that is not declared is
+       reported as a possible concern for manual verification (it may be a
+       transitive dependency, generated file, optional peer or workspace). */
+    const pyStdlib = new Set([
+      "abc", "argparse", "array", "asyncio", "base64", "binascii", "bisect", "builtins",
+      "calendar", "cmath", "collections", "concurrent", "configparser", "contextlib",
+      "copy", "csv", "ctypes", "datetime", "decimal", "difflib", "dis", "email", "enum",
+      "errno", "fcntl", "filecmp", "fileinput", "fnmatch", "fractions", "ftplib",
+      "functools", "gc", "getopt", "getpass", "gettext", "glob", "gzip", "hashlib",
+      "heapq", "hmac", "html", "http", "importlib", "inspect", "io", "ipaddress",
+      "itertools", "json", "keyword", "linecache", "locale", "logging", "lzma",
+      "mailbox", "math", "mimetypes", "multiprocessing", "numbers", "operator", "os",
+      "pathlib", "pickle", "pkgutil", "platform", "plistlib", "poplib", "posixpath",
+      "pprint", "profile", "pstats", "pty", "py_compile", "queue", "quopri", "random",
+      "re", "readline", "reprlib", "sched", "secrets", "select", "selectors", "shelve",
+      "shlex", "shutil", "signal", "site", "smtplib", "socket", "socketserver", "sqlite3",
+      "ssl", "stat", "statistics", "string", "stringprep", "struct", "subprocess",
+      "symtable", "sys", "sysconfig", "tarfile", "tempfile", "termios", "textwrap",
+      "threading", "time", "timeit", "tkinter", "token", "tokenize", "tomllib", "trace",
+      "traceback", "tracemalloc", "tty", "tuple", "turtle", "types", "typing",
+      "unicodedata", "unittest", "urllib", "uuid", "venv", "warnings", "wave",
+      "weakref", "webbrowser", "xml", "xmlrpc", "zipfile", "zlib", "zoneinfo",
+    ]);
+    const nodeBuiltins = new Set([
+      "assert", "buffer", "child_process", "cluster", "console", "constants", "crypto",
+      "dgram", "diagnostics_channel", "dns", "domain", "events", "fs", "http", "http2",
+      "https", "inspector", "module", "net", "os", "path", "perf_hooks", "process",
+      "punycode", "querystring", "readline", "repl", "stream", "string_decoder", "sys",
+      "timers", "tls", "trace_events", "tty", "url", "util", "v8", "vm", "wasi",
+      "worker_threads", "zlib", "test",
+    ]);
+
+    const seenMissing = new Set();
+    function noteMissingDependency(name, item, manifestName, ecosystem) {
+      const key = `${ecosystem}|${name.toLowerCase()}`;
+      if (seenMissing.has(key)) return;
+      seenMissing.add(key);
+      const location = item && item.path
+        ? `${item.path}${item.line ? `:${item.line}` : ""}`
+        : "fetched source";
+      const record = {
+        name,
+        path: item && item.path ? item.path : "",
+        line: item && item.line ? item.line : null,
+        manifest: manifestName,
+        ecosystem,
+        evidence: `${location}: ${item && item.specifier ? `import/reference ${item.specifier}` : name}`,
+      };
+      dependencyReview.missingDependencies.push(record);
+      makeConcern(
+        "dependency",
+        `Imported ${ecosystem} package \u201c${name}\u201d may be missing from ${manifestName}`,
+        `${location} references \u201c${item && item.specifier ? item.specifier : name}\u201d, but no matching declaration was found in ${manifestName}. It could be a transitive dependency, a workspace package, a globally installed tool or a generator artifact — verify before changing dependencies.`,
+        {
+          path: record.path,
+          line: record.line,
+          evidence: record.evidence,
+          category: "dependency",
+          confidence: "low",
+          reviewStatus: "manual-review",
+        }
+      );
+    }
+
+    externalDependencies.forEach((item) => {
+      if (!item || !item.specifier) return;
+      const language = String(item.language || "").toLowerCase();
+      const specifier = String(item.specifier || "");
+      if ((language === "javascript" || language === "typescript") && item.kind === "package") {
+        if (!packageJson) return;
+        const scoped = specifier.startsWith("@");
+        const packageName = scoped ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0];
+        if (!packageName || nodeBuiltins.has(packageName) || packageName.startsWith("node:")) return;
+        if (!declared.npm.has(packageName.toLowerCase())) {
+          noteMissingDependency(packageName, item, packageRawEntry ? packageRawEntry.path : "package.json", "JavaScript");
+        }
+      } else if (language === "python" && item.kind === "external") {
+        if (declared.python.size === 0) return;
+        const top = specifier.split(".")[0];
+        if (!top || pyStdlib.has(top.toLowerCase())) return;
+        if (!declared.python.has(normalizePythonName(top))) {
+          noteMissingDependency(top, item, requirementsEntry ? requirementsEntry.path : pyprojectRawEntry ? pyprojectRawEntry.path : "Python manifest", "Python");
+        }
+      } else if (language === "go") {
+        if (declared.go.length === 0) return;
+        const firstSegment = specifier.split("/")[0];
+        if (!firstSegment.includes(".")) return; // standard library style path
+        if (item.kind === "package" && !declared.go.some((req) => specifier === req || specifier.startsWith(`${req}/`))) {
+          noteMissingDependency(specifier, item, goModEntry ? goModEntry.path : "go.mod", "Go");
+        }
+      } else if (language === "php" && declared.php.size > 0) {
+        const vendor = specifier.replace(/\\/g, "/").split("/").slice(0, 2).join("/").toLowerCase();
+        if (vendor && vendor.includes("/") && !Array.from(declared.php).some((req) => req === vendor || specifier.toLowerCase().startsWith(req.replace(/\//g, "\\")))) {
+          noteMissingDependency(vendor, item, "composer.json", "PHP");
+        }
+      }
+    });
+
+    /* Environment variable usage and .env.example availability. */
+    const envVars = new Map();
+    const sourceTexts = [];
+    sourceFiles.forEach((file) => {
+      if (!file || typeof file.path !== "string" || typeof file.text !== "string") return;
+      sourceTexts.push({ path: file.path, text: file.text, isConfig: false });
+    });
+    Object.keys(contents).forEach((path) => {
+      if (typeof contents[path] === "string" && !sourceFiles.some((file) => file && file.path === path)) {
+        sourceTexts.push({ path, text: contents[path], isConfig: true });
+      }
+    });
+
+    const envPatterns = [
+      /\bprocess\.env\.([A-Z][A-Z0-9_]{1,})\b/g,
+      /\bprocess\.env\[\s*['"]([A-Z][A-Z0-9_]{1,})['"]\s*\]/g,
+      /\bimport\.meta\.env\.([A-Z][A-Z0-9_]{1,})\b/g,
+      /\bos\.environ(?:\.get)?[\[(]\s*['"]([A-Z][A-Z0-9_]{1,})['"]/g,
+      /\bos\.getenv\(\s*['"]([A-Z][A-Z0-9_]{1,})['"]/g,
+      /\bos\.Getenv\(\s*"([A-Z][A-Z0-9_]{1,})"/g,
+      /\bgetenv\(\s*['"]([A-Z][A-Z0-9_]{1,})['"]/g,
+      /\$_ENV\[\s*['"]([A-Z][A-Z0-9_]{1,})['"]/g,
+      /\bENV(?:\[|\.fetch\()\s*['"]([A-Z][A-Z0-9_]{1,})['"]/g,
+    ];
+    sourceTexts.forEach((file) => {
+      envPatterns.forEach((pattern) => {
+        pattern.lastIndex = 0;
+        let match;
+        while ((match = pattern.exec(file.text)) !== null) {
+          const name = match[1];
+          if (/^(NODE_ENV|PATH|HOME|USER|SHELL|PWD|TMPDIR|CI|PORT)$/.test(name)) continue;
+          if (!envVars.has(name)) {
+            const line = file.text.slice(0, match.index).split(/\r?\n/).length;
+            envVars.set(name, { name, path: file.path, line });
+          }
+        }
+      });
+    });
+    dependencyReview.envVarsReferenced = Array.from(envVars.values()).slice(0, 30);
+    const envExampleEntry = blobs.find((entry) =>
+      /^\.env\.(example|sample|template|dist)$/i.test(basenameOf(entry.path))
+    );
+    if (envVars.size > 0 && !envExampleEntry) {
+      dependencyReview.missingEnvExample = true;
+      const sampleVars = Array.from(envVars.keys()).slice(0, 8).join(", ");
+      makeConcern(
+        "configuration",
+        "No .env.example file was found for referenced environment variables",
+        `Fetched source or configuration text references ${envVars.size} environment variable(s) (for example: ${sampleVars}), but no .env.example, .env.sample, .env.template or .env.dist file was found in the file tree. Variable names are shown; values are never read from a .env file.`,
+        {
+          category: "configuration",
+          confidence: "medium",
+          reviewStatus: "manual-review",
+          evidence: `Referenced variables: ${sampleVars}`,
+        }
+      );
+    }
+
+    /* Suspicious hardcoded configuration and secret-like values, with evidence redacted. */
+    const suspiciousSeen = new Set();
+    function noteSuspiciousConfig(file, lineNo, lineText, kind, message, severityLevel) {
+      const key = `${file.path}|${lineNo}|${kind}`;
+      if (suspiciousSeen.has(key) || dependencyReview.suspiciousConfig.length >= 12) return;
+      suspiciousSeen.add(key);
+      const redactedEvidence = redact(String(lineText || "").trim()).slice(0, 240);
+      const record = {
+        path: file.path,
+        line: lineNo,
+        kind,
+        evidence: redactedEvidence,
+        message,
+        severityLevel,
+      };
+      dependencyReview.suspiciousConfig.push(record);
+      makeConcern(
+        kind === "secret-like-value" ? "security" : "configuration",
+        message,
+        `Line ${lineNo} of ${file.path} contains a ${kind === "secret-like-value" ? "possible hardcoded credential or secret-like value" : "configuration pattern worth reviewing"}. The captured evidence is redacted, but treat the original file as sensitive until reviewed.`,
+        {
+          category: kind === "secret-like-value" ? "security" : "configuration",
+          path: file.path,
+          line: lineNo,
+          evidence: redactedEvidence,
+          confidence: kind === "secret-like-value" ? "medium" : "low",
+          reviewStatus: "manual-review",
+          severityLevel,
+        }
+      );
+    }
+
+    const dangerPatterns = [
+      {
+        kind: "insecure-tls-config",
+        pattern: /NODE_TLS_REJECT_UNAUTHORIZED\s*[=:]\s*['"]?0|rejectUnauthorized\s*:\s*false|strictSSL\s*[:=]\s*false|--insecure\b/i,
+        message: "Configuration may disable TLS certificate verification",
+        severityLevel: "Medium",
+      },
+      {
+        kind: "permissive-cors-config",
+        pattern: /Access-Control-Allow-Origin\s*['"]?\s*[:=]\s*['"]?\*/i,
+        message: "Configuration may allow any origin through CORS",
+        severityLevel: "Low",
+      },
+    ];
+    sourceTexts.forEach((file) => {
+      const lines = file.text.split(/\r?\n/);
+      lines.forEach((rawLine, index) => {
+        const line = rawLine.trim();
+        if (!line || line.length > 2000) return;
+        if (redact(line) !== line) {
+          noteSuspiciousConfig(
+            file,
+            index + 1,
+            line,
+            "secret-like-value",
+            "Possible hardcoded secret or credential pattern in fetched text",
+            "High"
+          );
+        }
+        dangerPatterns.forEach((rule) => {
+          if (rule.pattern.test(line)) {
+            noteSuspiciousConfig(file, index + 1, line, rule.kind, rule.message, rule.severityLevel);
+          }
+        });
+      });
+    });
+
+    dependencyReview.declaredCount =
+      declared.npm.size + declared.python.size + declared.go.length + declared.php.size + declared.ruby.size + declared.rust.size;
+    dependencyReview.ecosystems = Array.from(new Set(dependencyReview.manifests.map((item) => item.ecosystem)));
+    if (dependencyReview.manifests.length > 0) {
+      facts.push(
+        `Dependency review parsed ${dependencyReview.manifests.length} manifest file(s) across ${dependencyReview.ecosystems.length} ecosystem(s); outdated versions were not checked against a registry.`
+      );
+    }
+
     if (testFiles.length > 0) {
       facts.push(
         `Detected ${testFiles.length} test-related file(s) using common test folder and file-name patterns.`
@@ -711,6 +1287,7 @@
       requirements,
       concerns,
       facts,
+      dependencyReview,
       treeAvailable: true,
     };
   }

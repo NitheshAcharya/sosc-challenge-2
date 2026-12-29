@@ -10,6 +10,7 @@
   <script src="git-guide/guide.js" defer></script>
   <script src="git-guide/simulator.js" defer></script>
   <script src="git-guide/practice.js" defer></script>
+  <script src="git-guide/capstone.js" defer></script>
   <script src="script.js" defer></script>
 </head>
 <body data-page="git-learning-guide">
@@ -58,7 +59,7 @@
           </div>
           <p class="safe-badge">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5.2c0 4.2 2.8 7.8 7 9.8 4.2-2 7-5.6 7-9.8V6l-7-3Z"/><path d="m9 12 2.1 2.1L15.2 10"/></svg>
-            10 lessons &middot; 30 exercises &middot; simulated only
+            5 stages &middot; 10 lessons &middot; 30 exercises &middot; simulated only
           </p>
         </div>
 
@@ -82,62 +83,99 @@
               <strong id="lg-stat-attempts">0</strong>
               <span>Correct attempts</span>
             </div>
+            <div class="lg-stat lg-stat--stage">
+              <strong id="lg-stat-stage">Stage 1: Git fundamentals</strong>
+              <span>Current stage</span>
+            </div>
           </div>
           <div class="lg-overall-progress">
             <div class="lg-overall-track" id="lg-overall-progress" role="progressbar" aria-label="Overall learning progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
               <span class="lg-overall-fill" id="lg-overall-progress-fill" style="width: 0%"></span>
             </div>
-            <p class="lg-progress-message" id="lg-progress-message">Start with your first visual lesson or jump straight into a beginner exercise.</p>
+            <div class="lg-progress-footer">
+              <p class="lg-progress-message" id="lg-progress-message">Start with your first visual lesson or jump straight into a beginner exercise.</p>
+              <button class="lg-reset-progress-btn" id="lg-reset-progress" type="button">Reset progress</button>
+            </div>
           </div>
         </section>
 
-        <!-- Command selector -->
+        <!-- Command selector organised into 5 learning stages -->
         <div class="lg-picker-wrap" data-reveal>
           <div class="lg-picker-head">
-            <p class="detail-label">Choose a command</p>
-            <p class="lg-picker-hint">Tap a lesson to switch &middot; 10 commands</p>
+            <p class="detail-label">Five-stage learning path</p>
+            <p class="lg-picker-hint">Follow Stages 1&ndash;5 in order or jump to any command &middot; 10 lessons + capstone</p>
           </div>
-          <div class="lg-tabs" id="lg-tabs" role="tablist" aria-label="Git command lessons">
-            <button class="lg-tab is-active" id="lg-tab-init" type="button" role="tab" aria-selected="true" aria-controls="lg-panel" tabindex="0" data-lesson="init">
-              <span class="lg-tab-number" aria-hidden="true">01</span>
-              <span class="lg-tab-text"><code>git init</code><span class="lg-tab-label">Start a repository</span></span>
-            </button>
-            <button class="lg-tab" id="lg-tab-status" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="status">
-              <span class="lg-tab-number" aria-hidden="true">02</span>
-              <span class="lg-tab-text"><code>git status</code><span class="lg-tab-label">Check changes</span></span>
-            </button>
-            <button class="lg-tab" id="lg-tab-add" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="add">
-              <span class="lg-tab-number" aria-hidden="true">03</span>
-              <span class="lg-tab-text"><code>git add</code><span class="lg-tab-label">Stage a change</span></span>
-            </button>
-            <button class="lg-tab" id="lg-tab-commit" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="commit">
-              <span class="lg-tab-number" aria-hidden="true">04</span>
-              <span class="lg-tab-text"><code>git commit</code><span class="lg-tab-label">Save a snapshot</span></span>
-            </button>
-            <button class="lg-tab" id="lg-tab-push" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="push">
-              <span class="lg-tab-number" aria-hidden="true">05</span>
-              <span class="lg-tab-text"><code>git push</code><span class="lg-tab-label">Upload commits</span></span>
-            </button>
-            <button class="lg-tab" id="lg-tab-pull" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="pull">
-              <span class="lg-tab-number" aria-hidden="true">06</span>
-              <span class="lg-tab-text"><code>git pull</code><span class="lg-tab-label">Download &amp; integrate</span></span>
-            </button>
-            <button class="lg-tab" id="lg-tab-clone" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="clone">
-              <span class="lg-tab-number" aria-hidden="true">07</span>
-              <span class="lg-tab-text"><code>git clone</code><span class="lg-tab-label">Copy a repository</span></span>
-            </button>
-            <button class="lg-tab" id="lg-tab-branch" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="branch">
-              <span class="lg-tab-number" aria-hidden="true">08</span>
-              <span class="lg-tab-text"><code>git branch</code><span class="lg-tab-label">Create a branch</span></span>
-            </button>
-            <button class="lg-tab" id="lg-tab-merge" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="merge">
-              <span class="lg-tab-number" aria-hidden="true">09</span>
-              <span class="lg-tab-text"><code>git merge</code><span class="lg-tab-label">Combine work</span></span>
-            </button>
-            <button class="lg-tab" id="lg-tab-log" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="log">
-              <span class="lg-tab-number" aria-hidden="true">10</span>
-              <span class="lg-tab-text"><code>git log</code><span class="lg-tab-label">View history</span></span>
-            </button>
+          <div class="lg-stages" id="lg-tabs" role="tablist" aria-label="Git command lessons organised in five stages">
+            <div class="lg-stage-group" role="presentation">
+              <span class="lg-stage-label">Stage 1 &middot; Git fundamentals</span>
+              <div class="lg-stage-tabs">
+                <button class="lg-tab is-active" id="lg-tab-init" type="button" role="tab" aria-selected="true" aria-controls="lg-panel" tabindex="0" data-lesson="init">
+                  <span class="lg-tab-number" aria-hidden="true">01</span>
+                  <span class="lg-tab-text"><code>git init</code><span class="lg-tab-label">Start a repository</span></span>
+                </button>
+                <button class="lg-tab" id="lg-tab-status" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="status">
+                  <span class="lg-tab-number" aria-hidden="true">02</span>
+                  <span class="lg-tab-text"><code>git status</code><span class="lg-tab-label">Check changes</span></span>
+                </button>
+                <button class="lg-tab" id="lg-tab-log" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="log">
+                  <span class="lg-tab-number" aria-hidden="true">03</span>
+                  <span class="lg-tab-text"><code>git log</code><span class="lg-tab-label">View history</span></span>
+                </button>
+              </div>
+            </div>
+
+            <div class="lg-stage-group" role="presentation">
+              <span class="lg-stage-label">Stage 2 &middot; Basic Git commands</span>
+              <div class="lg-stage-tabs">
+                <button class="lg-tab" id="lg-tab-add" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="add">
+                  <span class="lg-tab-number" aria-hidden="true">04</span>
+                  <span class="lg-tab-text"><code>git add</code><span class="lg-tab-label">Stage a change</span></span>
+                </button>
+                <button class="lg-tab" id="lg-tab-commit" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="commit">
+                  <span class="lg-tab-number" aria-hidden="true">05</span>
+                  <span class="lg-tab-text"><code>git commit</code><span class="lg-tab-label">Save a snapshot</span></span>
+                </button>
+              </div>
+            </div>
+
+            <div class="lg-stage-group" role="presentation">
+              <span class="lg-stage-label">Stage 3 &middot; Branching &amp; merging</span>
+              <div class="lg-stage-tabs">
+                <button class="lg-tab" id="lg-tab-branch" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="branch">
+                  <span class="lg-tab-number" aria-hidden="true">06</span>
+                  <span class="lg-tab-text"><code>git branch</code><span class="lg-tab-label">Create a branch</span></span>
+                </button>
+                <button class="lg-tab" id="lg-tab-merge" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="merge">
+                  <span class="lg-tab-number" aria-hidden="true">07</span>
+                  <span class="lg-tab-text"><code>git merge</code><span class="lg-tab-label">Combine work</span></span>
+                </button>
+              </div>
+            </div>
+
+            <div class="lg-stage-group" role="presentation">
+              <span class="lg-stage-label">Stage 4 &middot; GitHub collaboration</span>
+              <div class="lg-stage-tabs">
+                <button class="lg-tab" id="lg-tab-clone" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="clone">
+                  <span class="lg-tab-number" aria-hidden="true">08</span>
+                  <span class="lg-tab-text"><code>git clone</code><span class="lg-tab-label">Copy a repository</span></span>
+                </button>
+                <button class="lg-tab" id="lg-tab-pull" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="pull">
+                  <span class="lg-tab-number" aria-hidden="true">09</span>
+                  <span class="lg-tab-text"><code>git pull</code><span class="lg-tab-label">Download &amp; integrate</span></span>
+                </button>
+                <button class="lg-tab" id="lg-tab-push" type="button" role="tab" aria-selected="false" aria-controls="lg-panel" tabindex="-1" data-lesson="push">
+                  <span class="lg-tab-number" aria-hidden="true">10</span>
+                  <span class="lg-tab-text"><code>git push</code><span class="lg-tab-label">Upload commits</span></span>
+                </button>
+              </div>
+            </div>
+
+            <div class="lg-stage-group lg-stage-group--capstone" role="presentation">
+              <span class="lg-stage-label">Stage 5 &middot; Open-source contribution workflow</span>
+              <div class="lg-stage-tabs">
+                <a class="lg-stage-jump lg-stage-jump--primary" href="#lg-capstone">Final Simulation (Fork &rarr; PR) &darr;</a>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -312,14 +350,27 @@
                 </button>
               </div>
               <div class="lg-control-group">
+                <button class="lg-btn lg-btn--primary" id="lg-play-pause" type="button" aria-pressed="false" aria-label="Play animation from current step">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5v14l11-7Z"/></svg>
+                  <span id="lg-play-pause-label">Play</span>
+                </button>
                 <button class="lg-btn" id="lg-reset" type="button">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
                   Reset
                 </button>
                 <button class="lg-btn lg-btn--replay" id="lg-replay" type="button" aria-pressed="false" aria-label="Replay this lesson from the start">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5v14l11-7Z"/></svg>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
                   <span id="lg-replay-label">Replay</span>
                 </button>
+                <label class="lg-speed-label" for="lg-speed">
+                  <span>Speed</span>
+                  <select class="lg-speed-select" id="lg-speed" aria-label="Animation playback speed">
+                    <option value="0.5">0.5&times;</option>
+                    <option value="1" selected>1&times;</option>
+                    <option value="1.5">1.5&times;</option>
+                    <option value="2">2&times;</option>
+                  </select>
+                </label>
               </div>
             </div>
 
@@ -376,8 +427,8 @@ git init</code></pre>
             </div>
             <div class="lgp-levels" id="lgp-levels" role="tablist" aria-label="Difficulty level">
               <button class="lgp-level is-active" type="button" role="tab" aria-selected="true" data-level="beginner" id="lgp-level-beginner">Beginner</button>
-              <button class="lgp-level" type="button" role="tab" aria-selected="false" data-level="practice" id="lgp-level-practice" tabindex="-1">Practice</button>
-              <button class="lgp-level" type="button" role="tab" aria-selected="false" data-level="challenge" id="lgp-level-challenge" tabindex="-1">Challenge</button>
+              <button class="lgp-level" type="button" role="tab" aria-selected="false" data-level="practice" id="lgp-level-practice" tabindex="-1">Intermediate</button>
+              <button class="lgp-level" type="button" role="tab" aria-selected="false" data-level="challenge" id="lgp-level-challenge" tabindex="-1">Advanced</button>
             </div>
           </div>
           <p class="lgp-level-note" id="lgp-level-note">Beginner: every step is guided with three hints and the exact command is shown in the last hint.</p>
@@ -440,7 +491,7 @@ git init</code></pre>
                   <input class="lgp-term-input" id="lgp-term-input" name="command" type="text" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="Type a git command, e.g. git status" aria-describedby="lgp-term-help">
                   <button class="lgp-term-run" id="lgp-term-run" type="submit">Run</button>
                 </form>
-                <p class="lgp-term-help" id="lgp-term-help">Press Enter or click Run. Use the up and down arrow keys to browse earlier commands.</p>
+                <p class="lgp-term-help" id="lgp-term-help">Press Enter or click Run. Chain commands with <code>&amp;&amp;</code> or <code>;</code>. Use &uarr;/&darr; arrow keys for command history. Type <code>clear</code> or <code>git help</code> anytime.</p>
                 <div class="lgp-term-toolbar">
                   <button class="lgp-term-tool" id="lgp-term-clear" type="button">Clear screen</button>
                   <button class="lgp-term-tool" id="lgp-term-reset" type="button">Reset simulation</button>
@@ -504,6 +555,74 @@ git init</code></pre>
             <p>All ten commands from the lessons, with the number of times you typed them successfully and how many of their three exercises you have completed.</p>
           </div>
           <ul class="lgp-summary-grid" id="lgp-summary-list"></ul>
+        </section>
+
+        <!-- ============ Stage 5: Open-Source Contribution Capstone ============ -->
+        <section class="lgc-section" id="lg-capstone" aria-labelledby="lgc-title" data-reveal>
+          <div class="lgc-head">
+            <div>
+              <p class="section-kicker">Stage 5 &middot; Final practical simulation</p>
+              <h3 id="lgc-title">Complete your first open-source contribution</h3>
+              <p>Walk through the real-world GitHub contribution workflow safely: <strong>Fork &rarr; Clone &rarr; Branch &rarr; Change &rarr; Commit &rarr; Push &rarr; Pull Request</strong>. Nothing leaves your browser.</p>
+            </div>
+            <button class="lg-btn" id="lgc-reset-btn" type="button">Reset simulation</button>
+          </div>
+
+          <div class="lgc-progress-wrap">
+            <span class="lgc-progress-label" id="lgc-progress">0 / 7 steps complete</span>
+            <div class="lg-overall-track" id="lgc-progress-track" role="progressbar" aria-label="Capstone progress" aria-valuemin="0" aria-valuemax="7" aria-valuenow="0">
+              <span class="lg-overall-fill" id="lgc-progress-fill" style="width: 0%"></span>
+            </div>
+          </div>
+
+          <p class="lgc-feedback is-idle" id="lgc-feedback" role="status" aria-live="polite">Start at Step 1 by forking opensource-buddy/community-site.</p>
+
+          <div class="lgc-grid">
+            <ol class="lgc-steps" id="lgc-steps" aria-label="Open-source contribution checklist"></ol>
+
+            <div class="lgc-workbench">
+              <div class="lgc-card">
+                <h4>Step 1 &middot; Fork on GitHub (simulated)</h4>
+                <p>Upstream: <code>opensource-buddy/community-site</code></p>
+                <button class="lg-btn lg-btn--primary" id="lgc-fork-btn" type="button">Fork opensource-buddy/community-site</button>
+              </div>
+
+              <div class="lgc-card">
+                <h4>Steps 2, 3, 5 &amp; 6 &middot; Simulated terminal</h4>
+                <div class="lgp-term-output lgc-term-output" id="lgc-term-output" role="log" aria-live="polite" tabindex="0"></div>
+                <form class="lgp-term-form" id="lgc-term-form" autocomplete="off" novalidate>
+                  <label class="sr-only" for="lgc-term-input">Capstone Git command</label>
+                  <span class="lgp-term-prompt" aria-hidden="true">$</span>
+                  <input class="lgp-term-input" id="lgc-term-input" type="text" spellcheck="false" autocapitalize="off" placeholder="e.g. git clone https://github.com/learner/community-site.git">
+                  <button class="lgp-term-run" type="submit">Run</button>
+                </form>
+              </div>
+
+              <div class="lgc-card">
+                <h4>Step 4 &middot; Edit <code>README.md</code></h4>
+                <textarea class="lgc-editor" id="lgc-readme-editor" rows="5" aria-label="Simulated README.md editor"></textarea>
+                <div class="lgc-editor-actions">
+                  <button class="lg-btn" id="lgc-auto-fix-btn" type="button">Apply typo fix</button>
+                  <button class="lg-btn lg-btn--primary" id="lgc-save-edit-btn" type="button">Save README.md</button>
+                </div>
+                <pre class="lgc-diff"><code id="lgc-diff">Clone your fork first to inspect README.md.</code></pre>
+              </div>
+
+              <div class="lgc-card">
+                <h4>Step 7 &middot; Open Pull Request (simulated)</h4>
+                <label class="lgc-field-label" for="lgc-pr-title">Pull Request title</label>
+                <input class="lgc-input" id="lgc-pr-title" type="text" value="Fix typo in README.md">
+                <label class="lgc-field-label" for="lgc-pr-body">Description</label>
+                <textarea class="lgc-editor" id="lgc-pr-body" rows="3"></textarea>
+                <button class="lg-btn lg-btn--primary" id="lgc-pr-submit" type="button" disabled>Open Pull Request</button>
+                <div class="lgc-pr-preview" id="lgc-pr-preview" hidden>
+                  <strong id="lgc-pr-preview-title"></strong>
+                  <p class="lgc-pr-meta" id="lgc-pr-preview-meta"></p>
+                  <p id="lgc-pr-preview-body"></p>
+                </div>
+              </div>
+            </div>
+          </div>
         </section>
       </div>
     </section>

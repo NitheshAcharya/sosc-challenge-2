@@ -82,11 +82,85 @@
     );
   }
 
+  let lastRun = null;
+
+  function computeStaticAnalysis(files, staticMeta, config, tree, warnings, fallbackLimits) {
+    try {
+      if (window.RepoStatic && typeof window.RepoStatic.analyzeSources === "function") {
+        return window.RepoStatic.analyzeSources({
+          files,
+          fileSet: new Set(files.map((file) => file.path)),
+          info: staticMeta,
+          config,
+        });
+      }
+      warnings.push("Code-level static analysis could not be loaded for this run.");
+      return {
+        available: Boolean(tree),
+        treeAvailable: Boolean(tree),
+        findings: [],
+        counts: { error: 0, warning: 0, info: 0, total: 0 },
+        classificationCounts: {
+          "confirmed-error": 0,
+          "potential-bug": 0,
+          "security-concern": 0,
+          "code-quality": 0,
+          documentation: 0,
+        },
+        categories: {},
+        toolsExecuted: [],
+        coverageByLanguage: [],
+        unsupportedExtensions: staticMeta.unsupportedExtensions || [],
+        unsupportedFileCount: staticMeta.unsupportedFileCount || 0,
+        perFile: {},
+        analyzedFiles: [],
+        scannedFiles: [],
+        languages: [],
+        languageCounts: {},
+        filesSelected: 0,
+        filesAnalyzed: 0,
+        totalSourceFiles: staticMeta.totalSourceFiles,
+        discoveredCount: staticMeta.discoveredCount,
+        fileLimit: Number(config.maxFiles) || fallbackLimits.MAX_FILES,
+        totalChars: 0,
+        charsLimit: Number(config.maxTotalChars) || fallbackLimits.MAX_TOTAL_CHARS,
+        limitReached: false,
+        rateLimited: false,
+        analyzerErrors: 0,
+        collectionFailed: !tree,
+        truncated: false,
+        totalBeforeCaps: 0,
+        skipped: {
+          binary: staticMeta.skippedBinaryCount,
+          oversize: staticMeta.skippedOversizeCount,
+          minified: staticMeta.skippedMinifiedCount,
+          excluded: staticMeta.skippedExcludedCount,
+          empty: staticMeta.skippedEmptyCount,
+          nonSource: staticMeta.skippedNonSourceCount,
+          unsupported: staticMeta.skippedUnsupportedLanguageCount,
+          fileLimit: staticMeta.skippedFileLimitCount,
+          charLimit: staticMeta.skippedCharLimitCount,
+          totalLimit: staticMeta.skippedTotalLimitCount,
+          failedFetch: staticMeta.failedFetchCount,
+          rateLimited: staticMeta.rateLimitedCount,
+          unavailable: staticMeta.unavailableCount,
+          unverified: 0,
+        },
+      };
+    } catch (error) {
+      warnings.push(
+        "Code-level static analysis hit an unexpected error and was skipped for this run. Other repository checks are still shown."
+      );
+      return null;
+    }
+  }
+
   async function collectReport(parsed, options) {
     const opts = options || {};
     const signal = opts.signal;
     const notify = typeof opts.onProgress === "function" ? opts.onProgress : function () {};
     const config = resolveScanConfig(opts.config);
+    const scanStartedAt = Date.now();
     const issuePerPage = Math.max(10, Math.min(100, Number(config.issuePerPage) || ISSUE_PER_PAGE));
 
     const warnings = [];
@@ -391,8 +465,26 @@
       fetchBatches: 0,
       fetchRequested: 0,
       fetchCompleted: 0,
+      scanMode: config.scanMode || "",
+      scanModeLabel:
+        window.RepoConfig && typeof window.RepoConfig.modeLabel === "function"
+          ? window.RepoConfig.modeLabel(config.scanMode)
+          : "",
+      selectedPriorityCounts: {},
     };
     const fileSet = new Set();
+    const scanState = {
+      scannedFiles: [],
+      markers: [],
+      failedCount: 0,
+      failedSamples: [],
+    };
+    const failureLog = new Map();
+    let retryHooks = {
+      refreshFailureAccounting: function () {},
+      processFetchBatch: function () {},
+    };
+    let scanCandidatesInfo = { skippedCount: 0, totalSourceFiles: 0, limitReached: false, limit: Number(config.maxScanFiles) || 40 };
 
     if (tree && Array.isArray(tree.entries)) {
       const candidates = window.RepoAnalysis.computeScanCandidates(tree.entries, { config });
@@ -425,6 +517,13 @@
       staticMeta.detectedLanguageCounts = selection.detectedLanguageCounts || {};
       staticMeta.unsupportedExtensions = selection.unsupportedExtensions || [];
       staticMeta.unsupportedFileCount = Number(selection.unsupportedFileCount) || 0;
+      staticMeta.selectedPriorityCounts = selection.selectedPriorityCounts || {};
+      scanCandidatesInfo = {
+        skippedCount: candidates.skippedCount,
+        totalSourceFiles: candidates.totalSourceFiles,
+        limitReached: candidates.limitReached,
+        limit: candidates.limit,
+      };
 
       tree.entries.forEach((entry) => {
         if (entry && entry.type === "file" && typeof entry.path === "string") {
@@ -446,12 +545,27 @@
       candidates.configPaths.forEach((path) => need(path, "config"));
       selection.selected.forEach((item) => need(item.path, "static"));
 
-      const scanState = {
-        scannedFiles: [],
-        markers: [],
-        failedCount: 0,
-        failedSamples: [],
-      };
+      function refreshFailureAccounting() {
+        const allFailures = Array.from(failureLog.values());
+        const staticFailures = allFailures.filter((entry) => entry.request && entry.request.static);
+        const scanFailures = allFailures.filter((entry) => entry.request && entry.request.scan);
+        staticMeta.failedFetchCount = staticFailures.length;
+        staticMeta.rateLimitedCount = staticFailures.filter((entry) => entry.reason === "rate-limited").length;
+        staticMeta.unavailableCount = staticFailures.filter((entry) => entry.reason === "unavailable").length;
+        staticMeta.failedSamples = staticFailures.slice(0, failedFileSampleLimit).map((entry) => ({
+          path: entry.path,
+          status: entry.status,
+          reason: entry.reason,
+          message: entry.message,
+        }));
+        scanState.failedCount = scanFailures.length;
+        scanState.failedSamples = scanFailures.slice(0, failedFileSampleLimit).map((entry) => ({
+          path: entry.path,
+          status: entry.status,
+          reason: entry.reason,
+          message: entry.message,
+        }));
+      }
 
       function processFetchBatch(results) {
         (Array.isArray(results) ? results : []).forEach((result) => {
@@ -471,34 +585,18 @@
             const message =
               error.userMessage || error.message || "The file could not be downloaded.";
 
-            if (request.scan) {
-              scanState.failedCount += 1;
-              if (scanState.failedSamples.length < failedFileSampleLimit) {
-                scanState.failedSamples.push({
-                  path: request.path,
-                  status: Number(error.status) || null,
-                  reason,
-                  message,
-                });
-              }
-            }
-
-            if (request.static) {
-              staticMeta.failedFetchCount += 1;
-              if (isRateLimit) staticMeta.rateLimitedCount += 1;
-              if (error.status === 404) staticMeta.unavailableCount += 1;
-              if (staticMeta.failedSamples.length < failedFileSampleLimit) {
-                staticMeta.failedSamples.push({
-                  path: request.path,
-                  status: Number(error.status) || null,
-                  reason,
-                  message,
-                });
-              }
-            }
+            failureLog.set(request.path, {
+              path: request.path,
+              request: Object.assign({}, request),
+              status: Number(error.status) || null,
+              reason,
+              message,
+              retryable: true,
+            });
             return;
           }
 
+          failureLog.delete(request.path);
           const text = result.text;
 
           if (request.config) {
@@ -506,10 +604,12 @@
           }
 
           if (request.scan) {
-            scanState.scannedFiles.push({
-              path: request.path,
-              size: typeof text === "string" ? text.length : 0,
-            });
+            if (!scanState.scannedFiles.some((item) => item.path === request.path)) {
+              scanState.scannedFiles.push({
+                path: request.path,
+                size: typeof text === "string" ? text.length : 0,
+              });
+            }
 
             if (scanState.markers.length < maxMarkers) {
               const found = window.RepoAnalysis.scanTextForMarkers(
@@ -526,10 +626,16 @@
           }
 
           if (request.static) {
-            staticFiles.push({ path: request.path, text });
+            if (!staticFiles.some((item) => item.path === request.path)) {
+              staticFiles.push({ path: request.path, text });
+            }
           }
         });
+
+        refreshFailureAccounting();
       }
+
+      retryHooks = { refreshFailureAccounting, processFetchBatch };
 
       if (neededPaths.size > 0) {
         const selectedStaticCount = selection.selected.length;
@@ -601,83 +707,23 @@
       }
     }
 
-    let staticAnalysis;
-    try {
-      if (window.RepoStatic && typeof window.RepoStatic.analyzeSources === "function") {
-        staticAnalysis = window.RepoStatic.analyzeSources({
-          files: staticFiles,
-          fileSet,
-          info: staticMeta,
-          config,
-        });
-      } else {
-        staticAnalysis = {
-          available: Boolean(tree),
-          treeAvailable: Boolean(tree),
-          findings: [],
-          counts: { error: 0, warning: 0, info: 0, total: 0 },
-          classificationCounts: {
-            "confirmed-error": 0,
-            "potential-bug": 0,
-            "security-concern": 0,
-            "code-quality": 0,
-            documentation: 0,
-          },
-          categories: {},
-          toolsExecuted: [],
-          coverageByLanguage: [],
-          unsupportedExtensions: staticMeta.unsupportedExtensions || [],
-          unsupportedFileCount: staticMeta.unsupportedFileCount || 0,
-          perFile: {},
-          analyzedFiles: [],
-          scannedFiles: [],
-          languages: [],
-          languageCounts: {},
-          filesSelected: 0,
-          filesAnalyzed: 0,
-          totalSourceFiles: staticMeta.totalSourceFiles,
-          discoveredCount: staticMeta.discoveredCount,
-          fileLimit: Number(config.maxFiles) || fallbackLimits.MAX_FILES,
-          totalChars: 0,
-          charsLimit: Number(config.maxTotalChars) || fallbackLimits.MAX_TOTAL_CHARS,
-          limitReached: false,
-          rateLimited: false,
-          analyzerErrors: 0,
-          collectionFailed: !tree,
-          truncated: false,
-          totalBeforeCaps: 0,
-          skipped: {
-            binary: staticMeta.skippedBinaryCount,
-            oversize: staticMeta.skippedOversizeCount,
-            minified: staticMeta.skippedMinifiedCount,
-            excluded: staticMeta.skippedExcludedCount,
-            empty: staticMeta.skippedEmptyCount,
-            nonSource: staticMeta.skippedNonSourceCount,
-            unsupported: staticMeta.skippedUnsupportedLanguageCount,
-            fileLimit: staticMeta.skippedFileLimitCount,
-            charLimit: staticMeta.skippedCharLimitCount,
-            totalLimit: staticMeta.skippedTotalLimitCount,
-            failedFetch: staticMeta.failedFetchCount,
-            rateLimited: staticMeta.rateLimitedCount,
-            unavailable: staticMeta.unavailableCount,
-            unverified: 0,
-          },
-        };
-        warnings.push("Code-level static analysis could not be loaded for this run.");
-      }
-    } catch (error) {
-      staticAnalysis = null;
-      warnings.push(
-        "Code-level static analysis hit an unexpected error and was skipped for this run. Other repository checks are still shown."
-      );
-    }
+    const staticAnalysis = computeStaticAnalysis(
+      staticFiles,
+      staticMeta,
+      config,
+      tree,
+      warnings,
+      fallbackLimits
+    );
 
     notify(
       "Building the report\u2026",
       "Summarising documentation, issues, code findings, contribution opportunities and project structure."
     );
 
-    return window.RepoAnalysis.buildReport({
+    const durationMs = Date.now() - scanStartedAt;
+
+    const report = window.RepoAnalysis.buildReport({
       parsed,
       repo,
       languages,
@@ -691,8 +737,172 @@
       config,
       warnings,
       rate: window.RepoGitHub.getRateSnapshot(),
+      sourceFiles: staticFiles,
+      scanDurationMs: durationMs,
+      retryCount: 0,
     });
+
+    lastRun = {
+      parsed,
+      branch,
+      config,
+      repo,
+      languages,
+      readme,
+      tree,
+      issueState,
+      issueDetail,
+      scan,
+      scanState,
+      staticAnalysis,
+      staticFiles,
+      configContents,
+      staticMeta,
+      staticSelection,
+      warnings,
+      failureLog,
+      retryHooks,
+      scanStartedAt,
+      durationMs,
+      retryCount: 0,
+      fallbackLimits,
+      report,
+    };
+
+    return report;
   }
 
-  window.RepoCollect = Object.freeze({ collectReport });
+  /*
+    Re-download only the files that failed during the last run and rebuild the
+    analysis and report from the already collected data. No other GitHub
+    endpoints are requested again, so a retry is cheap on API quota.
+  */
+  async function retryFailed(parsed, options) {
+    const opts = options || {};
+    const signal = opts.signal;
+    const notify = typeof opts.onProgress === "function" ? opts.onProgress : function () {};
+    const run = lastRun;
+
+    if (!run) {
+      const error = new Error("There is no previous analysis to retry.");
+      error.userMessage = "Run an analysis first, then retry failed downloads if any are listed.";
+      throw error;
+    }
+
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      ((parsed.owner && run.parsed && String(parsed.owner).toLowerCase() !== String(run.parsed.owner).toLowerCase()) ||
+        (parsed.repo && run.parsed && String(parsed.repo).toLowerCase() !== String(run.parsed.repo).toLowerCase()))
+    ) {
+      const error = new Error("The retry request does not match the last analyzed repository.");
+      error.userMessage = "Run a new analysis for that repository instead of retrying a different repository.";
+      throw error;
+    }
+
+    const failedEntries = Array.from(run.failureLog.values()).filter(
+      (entry) => entry && entry.request && entry.path
+    );
+
+    if (failedEntries.length === 0) {
+      return run.report;
+    }
+
+    const retryRequests = failedEntries.map((entry) => entry.request);
+    const retryStartedAt = Date.now();
+    run.retryCount += 1;
+
+    notify(
+      "Retrying failed file downloads\u2026",
+      `Requesting ${retryRequests.length} previously failed file(s) from GitHub's raw content host. Repository code is never executed.`
+    );
+
+    await window.RepoGitHub.fetchRawFiles(run.parsed, run.branch, retryRequests, {
+      config: run.config,
+      concurrency: Number(run.config.fetchConcurrency) || 4,
+      batchSize: Number(run.config.fetchBatchSize) || 16,
+      retries: Math.max(1, Number(run.config.retryRawFetch) || 1),
+      signal,
+      onBatch: (results, meta) => {
+        run.retryHooks.processFetchBatch(results);
+        if (signal && signal.aborted) return;
+        notify(
+          "Retrying failed file downloads\u2026",
+          `Retry pass ${run.retryCount}: processed up to ${Number(meta && meta.completed) || retryRequests.length} of ${retryRequests.length} failed file(s).`
+        );
+      },
+    });
+
+    if (signal && signal.aborted) {
+      const abortError = new Error("Aborted");
+      abortError.name = "AbortError";
+      throw abortError;
+    }
+
+    run.scan = Object.assign({}, run.scan, {
+      markers: run.scanState.markers,
+      scannedFiles: run.scanState.scannedFiles,
+      failedCount: run.scanState.failedCount,
+      failedSamples: run.scanState.failedSamples,
+    });
+
+    const retryWarnings = [];
+    run.staticAnalysis = computeStaticAnalysis(
+      run.staticFiles,
+      run.staticMeta,
+      run.config,
+      run.tree,
+      retryWarnings,
+      run.fallbackLimits
+    );
+    retryWarnings.forEach((warning) => {
+      if (run.warnings.indexOf(warning) === -1) run.warnings.push(warning);
+    });
+
+    const remaining = run.failureLog.size;
+    if (remaining > 0) {
+      const note = `${remaining} selected file(s) still could not be downloaded after retry.`;
+      if (run.warnings.indexOf(note) === -1) run.warnings.push(note);
+    }
+
+    run.durationMs += Date.now() - retryStartedAt;
+
+    run.report = window.RepoAnalysis.buildReport({
+      parsed: run.parsed,
+      repo: run.repo,
+      languages: run.languages,
+      readme: run.readme,
+      tree: run.tree,
+      issues: run.issueState,
+      issueDetail: run.issueDetail,
+      scan: run.scan,
+      staticAnalysis: run.staticAnalysis,
+      configs: { contents: run.configContents },
+      config: run.config,
+      warnings: run.warnings,
+      rate: window.RepoGitHub.getRateSnapshot(),
+      sourceFiles: run.staticFiles,
+      scanDurationMs: run.durationMs,
+      retryCount: run.retryCount,
+    });
+
+    lastRun = run;
+    return run.report;
+  }
+
+  function getLastRun() {
+    if (!lastRun) return null;
+    return {
+      parsed: lastRun.parsed,
+      branch: lastRun.branch,
+      failedCount: lastRun.failureLog.size,
+      failedRequests: Array.from(lastRun.failureLog.values())
+        .filter((entry) => entry && entry.request)
+        .map((entry) => Object.assign({}, entry.request)),
+      retryCount: lastRun.retryCount,
+      durationMs: lastRun.durationMs,
+    };
+  }
+
+  window.RepoCollect = Object.freeze({ collectReport, retryFailed, getLastRun });
 })();

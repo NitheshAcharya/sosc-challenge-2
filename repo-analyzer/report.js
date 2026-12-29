@@ -124,6 +124,15 @@
       reasons: [],
       failureReasons: [],
       failedSamples: [],
+      coverageFormula:
+        "Coverage = Successfully analysed files / Supported files selected for analysis \u00d7 100",
+      coverageNote:
+        "Coverage is processing coverage of the selected supported source files, not bug-detection accuracy.",
+      scanMode: "",
+      scanModeLabel: "",
+      selectedPriorityCounts: {},
+      durationMs: 0,
+      retryCount: 0,
       limits: {
         maxFiles: lim.maxFiles,
         maxFileBytes: lim.maxFileBytes,
@@ -150,6 +159,7 @@
       treeAvailable: Boolean(treeAvailable),
       findings: [],
       counts: { error: 0, warning: 0, info: 0, total: 0 },
+      severityCounts: { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0, total: 0 },
       classificationCounts: {
         "confirmed-error": 0,
         "potential-bug": 0,
@@ -272,8 +282,8 @@
       ) || 0
     );
     const skippedTotal = Math.max(0, selectionTotal + analysisTotal);
-    const coveragePercent = supported > 0
-      ? Math.round((analyzed / supported) * 1000) / 10
+    const coveragePercent = selected > 0
+      ? Math.round((analyzed / selected) * 1000) / 10
       : 0;
     const discoveredCoveragePercent = discovered > 0
       ? Math.round((analyzed / discovered) * 1000) / 10
@@ -351,6 +361,28 @@
       reasons,
       failureReasons,
       failedSamples,
+      coverageFormula:
+        typeof rawSummary.coverageFormula === "string" && rawSummary.coverageFormula
+          ? rawSummary.coverageFormula
+          : base.coverageFormula,
+      coverageNote:
+        typeof rawSummary.coverageNote === "string" && rawSummary.coverageNote
+          ? rawSummary.coverageNote
+          : base.coverageNote,
+      scanMode:
+        typeof rawSummary.scanMode === "string" && rawSummary.scanMode
+          ? rawSummary.scanMode
+          : base.scanMode,
+      scanModeLabel:
+        typeof rawSummary.scanModeLabel === "string" && rawSummary.scanModeLabel
+          ? rawSummary.scanModeLabel
+          : base.scanModeLabel,
+      selectedPriorityCounts:
+        rawSummary.selectedPriorityCounts && typeof rawSummary.selectedPriorityCounts === "object"
+          ? rawSummary.selectedPriorityCounts
+          : {},
+      durationMs: Math.max(0, Number(rawSummary.durationMs) || 0),
+      retryCount: Math.max(0, Number(rawSummary.retryCount) || 0),
       limits: {
         maxFiles: Number(rawSummary.limits && rawSummary.limits.maxFiles) || limits.maxFiles,
         maxFileBytes: Number(rawSummary.limits && rawSummary.limits.maxFileBytes) || limits.maxFileBytes,
@@ -377,17 +409,38 @@
     }
 
     const base = buildEmptyStaticAnalysis(treeAvailable, Boolean(raw.collectionFailed), config);
-    const findings = Array.isArray(raw.findings)
+    const utils = window.RepoCodeUtils || null;
+    const normalize = utils && typeof utils.normalizeFinding === "function"
+      ? utils.normalizeFinding
+      : (finding) => finding;
+    const dedupe = utils && typeof utils.dedupeFindings === "function"
+      ? utils.dedupeFindings
+      : (list) => list;
+    const rawFindings = Array.isArray(raw.findings)
       ? raw.findings.filter((finding) => finding && typeof finding === "object")
       : [];
-    const counts = raw.counts && typeof raw.counts === "object"
-      ? {
-          error: Number(raw.counts.error) || 0,
-          warning: Number(raw.counts.warning) || 0,
-          info: Number(raw.counts.info) || 0,
-          total: Number(raw.counts.total) || findings.length,
-        }
-      : { error: 0, warning: 0, info: 0, total: findings.length };
+    const findings = dedupe(
+      rawFindings.map((finding) => normalize(finding, {
+        category: finding.category || "correctness",
+        detectionMethod:
+          finding.detectionMethod ||
+          "Built-in static check over fetched source text (browser-side rule-based parser)",
+      }))
+    );
+    const counts = { error: 0, warning: 0, info: 0, total: findings.length };
+    findings.forEach((finding) => {
+      const key = utils && typeof utils.severityKeyFor === "function"
+        ? utils.severityKeyFor(finding)
+        : finding.severity === "error" || finding.severity === "info"
+        ? finding.severity
+        : "warning";
+      if (key === "error") counts.error += 1;
+      else if (key === "info") counts.info += 1;
+      else counts.warning += 1;
+    });
+    const severityCounts = utils && typeof utils.countBySeverityLevels === "function"
+      ? utils.countBySeverityLevels(findings)
+      : { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0, total: findings.length };
     const skipped = Object.assign({}, base.skipped, raw.skipped || {});
 
     const normalized = Object.assign(base, raw, {
@@ -395,6 +448,7 @@
       treeAvailable: raw.treeAvailable !== false && Boolean(treeAvailable),
       findings,
       counts,
+      severityCounts,
       categories: raw.categories && typeof raw.categories === "object" ? raw.categories : {},
       classificationCounts: Object.assign(
         {},
@@ -624,13 +678,15 @@ function classifyReportFinding(finding) {
       const analyzedCount = staticAnalysis.filesAnalyzed;
 
       const scanSummary = staticAnalysis.scanSummary || {};
+      const selectedCount =
+        scanSummary.selected || staticAnalysis.filesSelected || staticAnalysis.totalSourceFiles || analyzedCount;
       const coverageText =
         typeof scanSummary.coveragePercent === "number"
-          ? ` (${scanSummary.coveragePercent}% of supported source files)`
+          ? ` (${scanSummary.coveragePercent}% of selected supported source files)`
           : "";
       const scanDetail =
         scanSummary.available !== false
-          ? ` Scan summary: ${scanSummary.discovered || 0} file(s) discovered, ${scanSummary.supported || 0} supported, ${scanSummary.analyzed || analyzedCount} analyzed, ${scanSummary.skipped || 0} skipped and ${scanSummary.failed || 0} failed to download.`
+          ? ` Scan summary: ${scanSummary.discovered || 0} file(s) discovered, ${scanSummary.supported || 0} supported, ${scanSummary.selected || selectedCount} selected, ${scanSummary.analyzed || analyzedCount} analyzed, ${scanSummary.skipped || 0} skipped and ${scanSummary.failed || 0} failed to download.`
           : "";
 
       if (counts.total > 0) {
@@ -638,14 +694,14 @@ function classifyReportFinding(finding) {
           category: "code",
           tone: counts.error > 0 || counts.warning > 0 ? "warn" : "info",
           title: `${counts.total} code-level finding(s) across ${analyzedCount} analyzed source file(s)`,
-          detail: `${counts.error} error(s), ${counts.warning} warning(s) and ${counts.info} info item(s) were reported by the built-in static checks in ${analyzedCount} of ${staticAnalysis.totalSourceFiles || analyzedCount} supported source file(s)${coverageText}.${scanDetail} Each finding below includes the file name, line number, explanation and source-line evidence. These are rule-based checks over the selected sample, not a full compiler or security audit.`,
+          detail: `${counts.error} error(s), ${counts.warning} warning(s) and ${counts.info} info item(s) were reported by the built-in static checks in ${analyzedCount} of ${selectedCount} selected supported source file(s)${coverageText}.${scanDetail} Each finding below includes the file name, line number, explanation and source-line evidence. These are rule-based checks over the selected sample, not a full compiler or security audit.`,
         });
       } else if (analyzedCount > 0) {
         findings.push({
           category: "code",
           tone: "good",
           title: "No problems found by the built-in static checks",
-          detail: `Checked ${analyzedCount} of ${staticAnalysis.totalSourceFiles || analyzedCount} supported source file(s)${coverageText} and found no issues with the built-in rules.${scanDetail} Passing these checks does not prove the code is free of defects.`,
+          detail: `Checked ${analyzedCount} of ${selectedCount} selected supported source file(s)${coverageText} and found no issues with the built-in rules.${scanDetail} Passing these checks does not prove the code is free of defects.`,
         });
       } else if (staticAnalysis.collectionFailed) {
         findings.push({
@@ -909,18 +965,21 @@ function classifyReportFinding(finding) {
         if (staticAnalysis.collectionFailed) {
           structurePoints.push("Code-level static analysis: skipped because the file tree was not loaded or files could not be collected");
         } else if (staticAnalysis.filesAnalyzed > 0) {
+          const selectedCount = summary && summary.selected
+            ? summary.selected
+            : staticAnalysis.filesSelected || staticAnalysis.totalSourceFiles || staticAnalysis.filesAnalyzed;
           const coveragePercent = summary
             ? summary.coveragePercent
-            : Math.round((staticAnalysis.filesAnalyzed / Math.max(1, staticAnalysis.totalSourceFiles || staticAnalysis.filesAnalyzed)) * 1000) / 10;
+            : Math.round((staticAnalysis.filesAnalyzed / Math.max(1, selectedCount)) * 1000) / 10;
           structurePoints.push(
-            `Code-level static analysis: ${staticAnalysis.filesAnalyzed} of ${staticAnalysis.totalSourceFiles || staticAnalysis.filesAnalyzed} supported source file(s) analyzed (${coveragePercent}% coverage; limits: ${sf.maxFiles} files, ${Math.round((sf.maxFileBytes || 0) / 1000)} KB/file, ${Math.round((sf.maxTotalChars || 0) / 1000)}K characters per run)`
+            `Code-level static analysis: ${staticAnalysis.filesAnalyzed} of ${selectedCount} selected supported source file(s) analyzed (${coveragePercent}% coverage; ${staticAnalysis.totalSourceFiles || selectedCount} supported in tree; limits: ${sf.maxFiles} files, ${Math.round((sf.maxFileBytes || 0) / 1000)} KB/file, ${Math.round((sf.maxTotalChars || 0) / 1000)}K characters per run)`
           );
           structurePoints.push(
             `Code-level findings: ${counts.error} error(s), ${counts.warning} warning(s), ${counts.info} info item(s)${staticAnalysis.truncated ? " (list capped)" : ""}`
           );
           if (summary) {
             structurePoints.push(
-              `Repository scan summary: ${summary.discovered} file(s) discovered, ${summary.supported} supported source file(s), ${summary.selected} selected for checks, ${summary.analyzed} analyzed, ${summary.skipped} skipped, ${summary.failed} failed to download (${summary.coveragePercent}% of supported source files analyzed).`
+              `Repository scan summary: ${summary.discovered} file(s) discovered, ${summary.supported} supported source file(s), ${summary.selected} selected for checks, ${summary.analyzed} analyzed, ${summary.skipped} skipped, ${summary.failed} failed to download (${summary.coveragePercent}% of selected supported source files analyzed).`
             );
           }
           const skipText = describeSkipCounts(staticAnalysis.skipped);
@@ -972,6 +1031,12 @@ function classifyReportFinding(finding) {
       );
       if (config.envFiles.length > 0) {
         structurePoints.push(`Environment files tracked: ${config.envFiles.slice(0, 3).join(", ")}`);
+      }
+      if (config.dependencyReview) {
+        const dep = config.dependencyReview;
+        structurePoints.push(
+          `Dependency review: ${dep.manifests.length} manifest(s) parsed across ${dep.ecosystems.length} ecosystem(s); ${dep.missingDependencies.length} possible undeclared import(s), ${dep.suspiciousConfig.length} suspicious configuration pattern(s)${dep.missingEnvExample ? ", no .env.example found" : ""}. Outdated versions were not checked against a registry.`
+        );
       }
       if (treeTruncated) {
         structurePoints.push("Tree note: GitHub truncated the recursive tree, so checks cover only returned entries.");
@@ -1100,6 +1165,485 @@ function classifyReportFinding(finding) {
     return tasks.slice(0, 6);
   }
 
+  function emptyArchitecture() {
+    return {
+      available: false,
+      summary: "Architecture mapping was not available for this run.",
+      summaryParagraphs: [],
+      analyzedSourceFiles: 0,
+      scannedChars: 0,
+      entryPoints: [],
+      localDependencies: [],
+      importedBy: {},
+      missingReferences: [],
+      externalDependencies: [],
+      externalDependencyCount: 0,
+      routes: [],
+      routeCount: 0,
+      modules: [],
+      configFiles: [],
+      limitations:
+        "Architecture mapping is a conservative static reading of fetched file names and import statements only.",
+    };
+  }
+
+  function uniqueStringList(list) {
+    return uniqueStrings((Array.isArray(list) ? list : []).filter((item) => typeof item === "string" && item.trim()));
+  }
+
+  function buildContributionFinder(input) {
+    const {
+      issues,
+      readme,
+      config,
+      todo,
+      staticAnalysis,
+      architecture,
+      dependencyReview,
+      treeAvailable,
+    } = input || {};
+
+    const codeFindings = Array.isArray(staticAnalysis && staticAnalysis.findings)
+      ? staticAnalysis.findings
+      : [];
+    const languageLabel = (finding) => {
+      if (window.RepoCodeUtils && typeof window.RepoCodeUtils.languageLabel === "function") {
+        return window.RepoCodeUtils.languageLabel(finding.language);
+      }
+      return finding.language || "the project language";
+    };
+
+    const githubIssueItems = (issues && Array.isArray(issues.all) ? issues.all : []).map((issue) => {
+      const labels = Array.isArray(issue.labels)
+        ? issue.labels.map((label) => (label && label.name ? label.name : "")).filter(Boolean)
+        : [];
+      const goodFirst = hasLabel(issue, "good first issue");
+      const helpWanted = hasLabel(issue, "help wanted");
+      return {
+        source: "github",
+        number: issue.number,
+        title: issue.title,
+        url: issue.htmlUrl || "",
+        state: issue.state || "open",
+        author: issue.author || "",
+        labels,
+        goodFirstIssue: goodFirst,
+        helpWanted,
+        beginnerFriendly: goodFirst,
+        beginnerEvidence: goodFirst
+          ? "The existing GitHub issue carries the real \u201cgood first issue\u201d label."
+          : "No \u201cgood first issue\u201d label was present on this issue; it is not marked beginner-friendly by this tool.",
+      };
+    });
+
+    const githubIssues = {
+      source: "github",
+      available: Boolean(issues) && !issues.failed && !issues.disabled,
+      failed: Boolean(issues && issues.failed),
+      disabled: Boolean(issues && issues.disabled),
+      sampleCount: githubIssueItems.length,
+      goodFirstIssueCount: githubIssueItems.filter((item) => item.goodFirstIssue).length,
+      helpWantedCount: githubIssueItems.filter((item) => item.helpWanted).length,
+      beginnerFriendlyIssues: githubIssueItems.filter((item) => item.beginnerFriendly),
+      items: githubIssueItems,
+      note:
+        "These items are real open issues returned by the GitHub API. Labels are shown exactly as GitHub provides them; this tool never creates issues or invents beginner labels.",
+    };
+
+    const inferred = [];
+
+    function addInferred(spec) {
+      if (!spec || !spec.title) return;
+      inferred.push(Object.assign({
+        source: "inferred",
+        kind: "improvement",
+        category: "documentation",
+        title: "",
+        detail: "",
+        evidence: "",
+        path: "",
+        line: null,
+        skillsRequired: [],
+        firstSteps: [],
+        beginnerFriendly: false,
+        confidence: "medium",
+        reviewStatus: "manual-review",
+        requiresManualReview: true,
+      }, spec));
+    }
+
+    /* Documentation improvements */
+    if (!readme || !readme.present) {
+      addInferred({
+        kind: "documentation",
+        category: "documentation",
+        title: "Add a README that explains the project",
+        detail: "No README was returned by the GitHub API, so installation and usage steps are not documented in the repository.",
+        evidence: "GitHub README endpoint returned no README file.",
+        beginnerFriendly: true,
+        confidence: "high",
+        skillsRequired: ["Clear writing", "Reading documentation"],
+        firstSteps: [
+          "Read the repository description and important file names to describe what the project does.",
+          "Draft short Overview, Installation and Usage sections.",
+          "Ask maintainers which setup command is currently correct before opening a pull request.",
+        ],
+      });
+    } else if (!readme.unreadable && Array.isArray(readme.missing)) {
+      readme.missing.slice(0, 4).forEach((section) => {
+        addInferred({
+          kind: "documentation",
+          category: "documentation",
+          title: `Document the missing \u201c${section.label}\u201d section`,
+          detail: `The README (${readme.path}) does not contain an obvious ${section.label} section.`,
+          evidence: `README ${readme.path}: no clear ${section.label} heading or matching content was detected.`,
+          path: readme.path || "",
+          beginnerFriendly: true,
+          confidence: "medium",
+          skillsRequired: ["Technical writing", "Reading the project README"],
+          firstSteps: [
+            `Open ${readme.path} and confirm the section is really missing.`,
+            `Look at similar projects for a short ${section.label} example.`,
+            "Add a concise section using only commands and facts that can be verified in the repository.",
+          ],
+        });
+      });
+    }
+
+    /* Missing or incomplete tests */
+    if (treeAvailable && config && config.tests && config.tests.count === 0) {
+      const hasCode =
+        (staticAnalysis && staticAnalysis.totalSourceFiles > 0) ||
+        (config.manifests && config.manifests.length > 0);
+      if (hasCode) {
+        const primaryLanguage =
+          staticAnalysis && Array.isArray(staticAnalysis.languages) && staticAnalysis.languages.length > 0
+            ? staticAnalysis.languages[0].label
+            : "";
+        const packageNote =
+          config.packageJson && config.packageJson.hasTestScript === false
+            ? " package.json also has no test script."
+            : "";
+        addInferred({
+          kind: "tests",
+          category: "testing",
+          title: "Add or document a first automated test",
+          detail:
+            `No common test folder or test file name was detected in the file tree.${packageNote} Tests may live elsewhere or run manually, so confirm before adding a new test setup.`,
+          evidence:
+            `File tree contains ${treeAvailable ? config.tests.count : 0} test-pattern file(s).` +
+            `${config.manifests && config.manifests.length ? ` Dependency manifests present: ${config.manifests.slice(0, 4).join(", ")}.` : ""}`,
+          beginnerFriendly: true,
+          confidence: "medium",
+          skillsRequired: uniqueStringList([
+            "Testing basics",
+            "Reading code",
+            primaryLanguage ? `Basic ${primaryLanguage}` : "Basic programming",
+          ]),
+          firstSteps: [
+            "Check the README and CI configuration to see how checks are normally run.",
+            "Pick one small, pure function or endpoint and write a test for its current behaviour.",
+            "Run the test locally and document the command if it was not already documented.",
+          ],
+        });
+      }
+    }
+    if (config && config.packageJson && config.packageJson.hasTestScript === false) {
+      if (!inferred.some((item) => item.kind === "tests")) {
+        addInferred({
+          kind: "tests",
+          category: "testing",
+          title: "Add a test script to package.json",
+          detail:
+            "package.json does not define a scripts.test command. Some test runners may still be configured another way, so check the repository first.",
+          evidence: `package.json (${config.packageJson.path || "package.json"}) has no test script.`,
+          path: config.packageJson.path || "package.json",
+          beginnerFriendly: true,
+          confidence: "medium",
+          skillsRequired: ["Testing basics", "Node.js scripts"],
+          firstSteps: [
+            "Look for existing test files or a test runner config before adding dependencies.",
+            "If a runner already exists, add its command as scripts.test in package.json.",
+            "Document the command in the README.",
+          ],
+        });
+      }
+    }
+
+    /* Unfinished-work notes from source markers */
+    if (Array.isArray(todo && todo.markers) && todo.markers.length > 0) {
+      const sample = todo.markers.slice(0, 3);
+      const primaryFinding = codeFindings[0];
+      addInferred({
+        kind: "unfinished-work",
+        category: "maintenance",
+        title: `Review ${todo.markers.length} TODO/FIXME marker(s) in scanned files`,
+        detail:
+          "Markers are notes left by developers. They can point to unfinished work, but they are not confirmed bugs or issues.",
+        evidence: sample.map((marker) => `${marker.path}:${marker.line} ${marker.marker} ${marker.text || ""}`.trim()).join("; "),
+        path: sample[0].path || "",
+        line: sample[0].line || null,
+        beginnerFriendly: true,
+        confidence: "medium",
+        skillsRequired: uniqueStringList([
+          "Reading code",
+          "Asking clear questions",
+          primaryFinding ? languageLabel(primaryFinding) : "Basic programming",
+        ]),
+        firstSteps: [
+          "Open the cited file and line to read the surrounding code.",
+          "Search open issues for an existing discussion before starting work.",
+          "Ask maintainers whether the marker is still relevant, then make the smallest possible change.",
+        ],
+      });
+    }
+
+    /* Low-severity code-quality findings that are reasonable first reviews */
+    const easiestFindings = codeFindings.filter(
+      (finding) =>
+        finding &&
+        (finding.severity === "Low" ||
+          finding.severity === "Informational" ||
+          finding.classification === "code-quality") &&
+        finding.confidence !== "low"
+    );
+    easiestFindings.slice(0, 3).forEach((finding) => {
+      addInferred({
+        kind: "code-quality",
+        category: finding.category || "code-quality",
+        title: `Review low-severity finding: ${finding.title}`,
+        detail: `${finding.message || finding.title} Review the exact line and evidence before changing anything.`,
+        evidence: `${finding.path}${finding.line ? `:${finding.line}` : ""} \u2014 ${finding.evidence || finding.message || finding.title}`,
+        path: finding.path || "",
+        line: finding.line || null,
+        beginnerFriendly: true,
+        confidence: finding.confidence || "medium",
+        skillsRequired: uniqueStringList(["Reading code", `Basic ${languageLabel(finding)}`, "Careful testing"]),
+        firstSteps: [
+          `Open ${finding.path}${finding.line ? ` at line ${finding.line}` : ""} and read the surrounding context.`,
+          "Decide whether the pattern is intentional in this codebase.",
+          finding.suggestedCorrection || finding.suggestion || "Apply the smallest safe change and test it.",
+        ],
+      });
+    });
+
+    /* Manual-review areas: higher-risk findings, dependency/config concerns,
+       architecture gaps and partial scan coverage. */
+    const manualFindings = codeFindings.filter(
+      (finding) =>
+        finding &&
+        (finding.severity === "Critical" ||
+          finding.severity === "High" ||
+          finding.classification === "security-concern")
+    );
+    manualFindings.slice(0, 3).forEach((finding) => {
+      addInferred({
+        kind: "manual-review",
+        category: finding.category || "code-review",
+        title: `Manual review needed: ${finding.title}`,
+        detail:
+          `${finding.message || finding.title} This is a rule-based finding that should be checked by someone familiar with the code before changes are made.`,
+        evidence: `${finding.path}${finding.line ? `:${finding.line}` : ""} \u2014 ${finding.evidence || finding.message || finding.title}`,
+        path: finding.path || "",
+        line: finding.line || null,
+        beginnerFriendly: false,
+        confidence: finding.confidence || "medium",
+        requiresManualReview: true,
+        skillsRequired: uniqueStringList([
+          "Careful code review",
+          `Basic ${languageLabel(finding)}`,
+          finding.category === "security" ? "Security awareness" : "Debugging",
+        ]),
+        firstSteps: [
+          `Open ${finding.path}${finding.line ? ` at line ${finding.line}` : ""} and inspect the context.`,
+          "Confirm whether the pattern is intentional or reachable with untrusted input.",
+          "Ask a maintainer for guidance before changing security-sensitive behaviour.",
+        ],
+      });
+    });
+
+    const dependency = dependencyReview || (config && config.dependencyReview) || null;
+    if (dependency) {
+      dependency.missingDependencies.slice(0, 3).forEach((item) => {
+        addInferred({
+          kind: "manual-review",
+          category: "dependency",
+          title: `Verify dependency declaration for \u201c${item.name}\u201d`,
+          detail:
+            `An import or reference was observed but no matching declaration was found in ${item.manifest}. It may be a transitive dependency, workspace package, generated file or a real omission.`,
+          evidence: item.evidence || `${item.path}${item.line ? `:${item.line}` : ""} -> ${item.name}`,
+          path: item.path || "",
+          line: item.line || null,
+          beginnerFriendly: false,
+          confidence: "low",
+          requiresManualReview: true,
+          skillsRequired: ["Reading manifests", "Dependency management"],
+          firstSteps: [
+            `Open ${item.path || "the importing file"} and confirm the import is used.`,
+            `Check ${item.manifest} and lockfiles to see whether the package comes from another dependency.`,
+            "Ask maintainers before adding a dependency or changing a lockfile.",
+          ],
+        });
+      });
+      dependency.suspiciousConfig.slice(0, 3).forEach((item) => {
+        addInferred({
+          kind: "manual-review",
+          category: item.kind === "secret-like-value" ? "security" : "configuration",
+          title: item.message,
+          detail:
+            "A configuration pattern was matched by a heuristic rule. The evidence is redacted here; treat the original file as sensitive until reviewed.",
+          evidence: `${item.path}${item.line ? `:${item.line}` : ""} \u2014 ${item.evidence || ""}`,
+          path: item.path || "",
+          line: item.line || null,
+          beginnerFriendly: false,
+          confidence: "low",
+          requiresManualReview: true,
+          skillsRequired:
+            item.kind === "secret-like-value"
+              ? ["Security awareness", "Secret management"]
+              : ["Configuration review", "Deployment basics"],
+          firstSteps: [
+            "Open the cited line in a private setting (do not paste secrets into public issues).",
+            "Check whether the value is an example placeholder or a real credential.",
+            "If it is real, follow the repository security policy and rotate the credential before removing it from code.",
+          ],
+        });
+      });
+      if (dependency.missingEnvExample) {
+        addInferred({
+          kind: "documentation",
+          category: "configuration",
+          title: "Add an .env.example documenting required environment variables",
+          detail:
+            "Source or configuration text references environment variables, but no .env.example/.sample/.template file was found in the file tree.",
+          evidence: `Referenced variables: ${(dependency.envVarsReferenced || []).slice(0, 8).map((item) => item.name).join(", ")}`,
+          beginnerFriendly: true,
+          confidence: "medium",
+          skillsRequired: ["Documentation", "Basic configuration"],
+          firstSteps: [
+            "Collect the environment variable names referenced in the code (names only, never real values).",
+            "Create .env.example with placeholder values and a comment for each variable.",
+            "Mention copying .env.example to .env in the README.",
+          ],
+        });
+      }
+    }
+
+    if (architecture && Array.isArray(architecture.missingReferences) && architecture.missingReferences.length > 0) {
+      const sample = architecture.missingReferences.slice(0, 3);
+      addInferred({
+        kind: "manual-review",
+        category: "architecture",
+        title: `Verify ${architecture.missingReferences.length} unresolved local import reference(s)`,
+        detail:
+          "Some local import/include statements did not match a file in the discovered tree. Build aliases, generated files or truncated discovery can explain this, so it needs manual verification.",
+        evidence: sample.map((item) => `${item.path}:${item.line} -> ${item.specifier}`).join("; "),
+        path: sample[0].path || "",
+        line: sample[0].line || null,
+        beginnerFriendly: false,
+        confidence: "low",
+        requiresManualReview: true,
+        skillsRequired: ["Reading import statements", "Build tool basics"],
+        firstSteps: [
+          "Open each cited file and check whether the import path uses an alias or generated module.",
+          "Inspect build configuration (tsconfig, webpack/vite config, Makefile, Maven/Gradle) for path mappings.",
+          "Only treat it as a missing file after checking the build configuration.",
+        ],
+      });
+    }
+
+    if (staticAnalysis && staticAnalysis.scanSummary && staticAnalysis.scanSummary.failed > 0) {
+      addInferred({
+        kind: "manual-review",
+        category: "coverage",
+        title: `Retry or manually review ${staticAnalysis.scanSummary.failed} file(s) that failed to download`,
+        detail:
+          "Some selected source files could not be read from GitHub's raw content host, so code findings are partial. Use the retry control or open the files on GitHub directly.",
+        evidence: (staticAnalysis.scanSummary.failedSamples || [])
+          .slice(0, 3)
+          .map((item) => `${item.path}${item.status ? ` (HTTP ${item.status})` : ""}`)
+          .join("; "),
+        beginnerFriendly: false,
+        confidence: "high",
+        requiresManualReview: true,
+        skillsRequired: ["Browser basics", "Reading code"],
+        firstSteps: [
+          "Use the Retry failed downloads button to request only the failed files again.",
+          "If failures persist, open the files on GitHub directly and check them manually.",
+        ],
+      });
+    }
+
+    const inferredOpportunities = inferred.slice(0, 20);
+    return {
+      githubIssues,
+      inferredOpportunities,
+      inferredCount: inferred.length,
+      manualReviewAreas: inferredOpportunities.filter((item) => item.kind === "manual-review"),
+      beginnerFriendlyInferred: inferredOpportunities.filter((item) => item.beginnerFriendly),
+      note:
+        "GitHub issues come from the public GitHub API and keep their real labels. Inferred opportunities are rule-based suggestions derived from actual analyzer evidence in this report; they are not GitHub issues and are not confirmed bugs.",
+    };
+  }
+
+  function buildMetrics(input) {
+    const {
+      repo,
+      parsed,
+      languageList,
+      staticAnalysis,
+      scanSummary,
+      findings,
+      scanConfig,
+      durationMs,
+      retryCount,
+    } = input || {};
+    const codeFindings = Array.isArray(staticAnalysis && staticAnalysis.findings)
+      ? staticAnalysis.findings
+      : [];
+    const severityCounts = (staticAnalysis && staticAnalysis.severityCounts) || null;
+    const bySeverity = severityCounts || { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0, total: codeFindings.length };
+    const summary = scanSummary || {};
+    return {
+      repository: repo && repo.full_name ? repo.full_name : parsed ? `${parsed.owner}/${parsed.repo}` : "",
+      defaultBranch: (repo && repo.default_branch) || "",
+      discovered: Number(summary.discovered) || 0,
+      supported: Number(summary.supported) || 0,
+      selected: Number(summary.selected) || 0,
+      analyzed: Number(summary.analyzed) || 0,
+      skipped: Number(summary.skipped) || 0,
+      failed: Number(summary.failed) || 0,
+      coveragePercent: Number(summary.coveragePercent) || 0,
+      coverageFormula:
+        summary.coverageFormula ||
+        "Coverage = Successfully analysed files / Supported files selected for analysis \u00d7 100",
+      coverageNote:
+        summary.coverageNote ||
+        "Coverage is processing coverage of the selected supported source files, not bug-detection accuracy.",
+      languagesDetected: (languageList || []).map((language) => language.name).filter(Boolean),
+      codeLanguagesAnalyzed: (staticAnalysis && Array.isArray(staticAnalysis.languages)
+        ? staticAnalysis.languages
+        : []
+      ).map((language) => language.label || language.language),
+      findingsBySeverity: {
+        Critical: Number(bySeverity.Critical) || 0,
+        High: Number(bySeverity.High) || 0,
+        Medium: Number(bySeverity.Medium) || 0,
+        Low: Number(bySeverity.Low) || 0,
+        Informational: Number(bySeverity.Informational) || 0,
+        total: codeFindings.length,
+      },
+      reportFindingCount: Array.isArray(findings) ? findings.length : 0,
+      scanDurationMs: Math.max(0, Number(durationMs) || 0),
+      retryCount: Math.max(0, Number(retryCount) || 0),
+      scanMode: (scanConfig && scanConfig.scanMode) || summary.scanMode || "",
+      scanModeLabel: summary.scanModeLabel || "",
+      limitsAreUpperBounds: true,
+      limitsNote:
+        "Quick, Standard and Deep scan limits are upper bounds, not guarantees: exclusions, size limits, total character limits and download failures can reduce what is analysed.",
+    };
+  }
+
   function buildReport(input) {
     const data = input || {};
     const parsed = data.parsed;
@@ -1154,11 +1698,41 @@ function classifyReportFinding(finding) {
       treePaths: filePaths,
       repo,
     });
+    const configContents = (data.configs && data.configs.contents) || {};
+    const sourceFiles = Array.isArray(data.sourceFiles)
+      ? data.sourceFiles.filter((file) => file && typeof file.path === "string" && typeof file.text === "string")
+      : [];
+    let architecture = emptyArchitecture();
+    if (window.RepoArchitecture && typeof window.RepoArchitecture.analyze === "function") {
+      try {
+        architecture = window.RepoArchitecture.analyze({
+          files: sourceFiles,
+          entries,
+          configContents,
+        });
+      } catch (error) {
+        architecture = emptyArchitecture();
+      }
+    }
     const config = window.RepoAnalysis.analyzeConfig({
       entries,
-      configContents: (data.configs && data.configs.contents) || {},
+      configContents,
+      sourceFiles,
+      externalDependencies: architecture.externalDependencies || [],
       treeAvailable,
     });
+    const dependencyReview = config.dependencyReview || {
+      ecosystems: [],
+      manifests: [],
+      declaredCount: 0,
+      missingDependencies: [],
+      suspiciousConfig: [],
+      envVarsReferenced: [],
+      missingEnvExample: false,
+      outdatedDependencies: [],
+      outdatedCheck:
+        "Outdated dependency versions were not checked because no package-registry or network lookup is performed. No version is claimed to be outdated.",
+    };
 
     const rawIssues = data.issues || {};
     const issueItems = Array.isArray(rawIssues.items) ? rawIssues.items : [];
@@ -1219,6 +1793,16 @@ function classifyReportFinding(finding) {
     );
     const codeFindings = staticAnalysis.findings;
     const scanSummary = staticAnalysis.scanSummary;
+    const durationMs = Math.max(0, Number(data.scanDurationMs) || 0);
+    const retryCount = Math.max(0, Number(data.retryCount) || 0);
+    scanSummary.durationMs = durationMs;
+    scanSummary.retryCount = retryCount;
+    if (!scanSummary.scanMode && scanConfig && scanConfig.scanMode) {
+      scanSummary.scanMode = scanConfig.scanMode;
+    }
+    if (!scanSummary.scanModeLabel && window.RepoConfig && typeof window.RepoConfig.modeLabel === "function") {
+      scanSummary.scanModeLabel = window.RepoConfig.modeLabel(scanSummary.scanMode || (scanConfig && scanConfig.scanMode));
+    }
 
     if (treeAvailable) {
       if (staticAnalysis.collectionFailed) {
@@ -1240,7 +1824,7 @@ function classifyReportFinding(finding) {
         }
         if (staticAnalysis.limitReached) {
           warnings.push(
-            `Code-level checks are limited to ${staticAnalysis.filesAnalyzed} of ${staticAnalysis.totalSourceFiles} supported source file(s) (${scanSummary.coveragePercent}% coverage) because of the file-count, size and character limits (configured up to ${limits.maxFiles} files and ${Math.round(limits.maxTotalChars / 1000)}K characters per run).`
+            `Code-level checks cover ${staticAnalysis.filesAnalyzed} of ${scanSummary.selected || staticAnalysis.filesSelected || staticAnalysis.totalSourceFiles} selected supported source file(s) (${scanSummary.coveragePercent}% coverage) because of the file-count, size and character limits (configured up to ${limits.maxFiles} files and ${Math.round(limits.maxTotalChars / 1000)}K characters per run).`
           );
         }
         if (staticAnalysis.truncated) {
@@ -1249,13 +1833,13 @@ function classifyReportFinding(finding) {
           );
         }
         if (
-          scanSummary.supported > 0 &&
-          scanSummary.analyzed < scanSummary.supported &&
+          scanSummary.selected > 0 &&
+          scanSummary.analyzed < scanSummary.selected &&
           !staticAnalysis.limitReached &&
           !staticAnalysis.collectionFailed
         ) {
           warnings.push(
-            `${scanSummary.supported - scanSummary.analyzed} supported source file(s) were skipped or could not be analyzed, so coverage is ${scanSummary.coveragePercent}% of supported source files.`
+            `${scanSummary.selected - scanSummary.analyzed} selected supported source file(s) were skipped or could not be analyzed, so coverage is ${scanSummary.coveragePercent}% of selected supported source files.`
           );
         }
         if (scanSummary.tree && scanSummary.tree.truncated) {
@@ -1285,6 +1869,7 @@ function classifyReportFinding(finding) {
       });
     }
 
+    const findingUtils = window.RepoCodeUtils || null;
     const findings = buildFindings({
       readme,
       licenseName,
@@ -1294,7 +1879,19 @@ function classifyReportFinding(finding) {
       todo,
       treeAvailable,
       staticAnalysis,
-    }).map(classifyReportFinding);
+    })
+      .map(classifyReportFinding)
+      .map((finding) => {
+        const withDefaults = Object.assign({}, finding, {
+          filePath: finding.path || (readme && readme.present ? readme.path || "" : ""),
+          path: finding.path || (readme && readme.present ? readme.path || "" : ""),
+          confidence: finding.confidence || (finding.tone === "good" ? "high" : "medium"),
+          reviewStatus: finding.reviewStatus || (finding.tone === "good" ? "confirmed" : "manual-review"),
+        });
+        return findingUtils && typeof findingUtils.normalizeFinding === "function"
+          ? findingUtils.normalizeFinding(withDefaults, { category: finding.category || "docs" })
+          : withDefaults;
+      });
 
     const suggestions = [];
 
@@ -1377,7 +1974,33 @@ function classifyReportFinding(finding) {
       treeAvailable,
     });
 
+    const contributionFinder = buildContributionFinder({
+      issues,
+      readme,
+      config,
+      todo,
+      staticAnalysis,
+      architecture,
+      dependencyReview,
+      treeAvailable,
+    });
+
+    const metrics = buildMetrics({
+      repo,
+      parsed,
+      languageList,
+      staticAnalysis,
+      scanSummary,
+      findings,
+      scanConfig: Object.assign({}, scanConfig || limits, {
+        scanMode: scanSummary.scanMode || (scanConfig && scanConfig.scanMode) || "",
+      }),
+      durationMs,
+      retryCount,
+    });
+
     const kind = parsed && parsed.kind === "issue" ? "issue" : "repository";
+    const finalWarnings = uniqueStrings(warnings);
 
     return {
       kind,
@@ -1397,6 +2020,9 @@ function classifyReportFinding(finding) {
       readme,
       readmeResult,
       config,
+      dependencyReview,
+      architecture,
+      contributionFinder,
       findings,
       concerns,
       health,
@@ -1407,11 +2033,14 @@ function classifyReportFinding(finding) {
       purpose,
       issues,
       issueDetail: data.issueDetail || null,
-      warnings: uniqueStrings(warnings),
+      warnings: finalWarnings,
       rate: data.rate || null,
       scan,
       scanConfig: scanConfig || limits,
       scanSummary,
+      scanDurationMs: durationMs,
+      retryCount,
+      metrics,
       licenseName,
       context: {
         repo,
@@ -1420,10 +2049,15 @@ function classifyReportFinding(finding) {
         filePaths,
         readme,
         config,
+        dependencyReview,
+        architecture,
+        contributionFinder,
         importantFiles,
         languageList,
         staticAnalysis,
         treeAvailable,
+        scanSummary,
+        metrics,
       },
     };
   }

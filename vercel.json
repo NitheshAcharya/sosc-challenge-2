@@ -18,5 +18,19 @@
         }
       ]
     }
+  ],
+  "rewrites": [
+    {
+      "source": "/git-visualizer",
+      "destination": "/git-visualizer.html"
+    },
+    {
+      "source": "/repository-analyzer",
+      "destination": "/repository-analyzer.html"
+    },
+    {
+      "source": "/git-learning-guide",
+      "destination": "/git-learning-guide.html"
+    }
   ]
 }

@@ -69,7 +69,10 @@
       return "";
     }
 
-    const text = value.replace(/\u0000/g, "").replace(/\r\n?/g, "\n").trim();
+    let text = value.replace(/\u0000/g, "").replace(/\r\n?/g, "\n").trim();
+    if (window.RepoCodeUtils && typeof window.RepoCodeUtils.redactSensitiveText === "function") {
+      text = window.RepoCodeUtils.redactSensitiveText(text);
+    }
 
     if (text.length <= maxChars) {
       return text;
@@ -84,17 +87,21 @@
   }
 
   function prioritizeFindings(list) {
+    const rankOf = (finding) => {
+      if (!finding) return 1;
+      const legacy = finding.severityKey || finding.legacySeverity;
+      if (legacy && SEVERITY_RANK[legacy] !== undefined) return SEVERITY_RANK[legacy];
+      if (SEVERITY_RANK[finding.severity] !== undefined) return SEVERITY_RANK[finding.severity];
+      const raw = String(finding.severity || "").toLowerCase();
+      if (raw === "critical" || raw === "high" || raw === "error") return 0;
+      if (raw === "low" || raw === "informational" || raw === "info") return 2;
+      return 1;
+    };
     return (Array.isArray(list) ? list : [])
       .map((finding, index) => ({ finding, index }))
       .sort((left, right) => {
-        const leftRank =
-          SEVERITY_RANK[left.finding && left.finding.severity] === undefined
-            ? 1
-            : SEVERITY_RANK[left.finding.severity];
-        const rightRank =
-          SEVERITY_RANK[right.finding && right.finding.severity] === undefined
-            ? 1
-            : SEVERITY_RANK[right.finding.severity];
+        const leftRank = rankOf(left.finding);
+        const rightRank = rankOf(right.finding);
         return leftRank - rightRank || left.index - right.index;
       })
       .map((entry) => entry.finding);
@@ -267,34 +274,82 @@
     const rawFindings = Array.isArray(analysis.findings)
       ? analysis.findings
       : Array.isArray(report.codeFindings)
-      ? report.codeFindings
-      : [];
+        ? report.codeFindings
+        : [];
 
     const codeFindings = prioritizeFindings(rawFindings)
       .slice(0, CONTEXT_FINDING_LIMIT)
-      .map((finding) => ({
-        path: clip(finding.path, 240),
-        line: safeNumber(finding.line, 0) || null,
-        severity: clip(finding.severity || "warning", 20),
-        classification: clip(finding.classification, 60),
-        classificationLabel: clip(finding.classificationLabel, 80),
-        title: clip(finding.title, 180),
-        message: clip(finding.message, 500),
-        evidence: clip(finding.evidence, 300),
-        suggestion: clip(finding.suggestion, 400),
-      }))
+      .map((finding) => {
+        const legacy = (() => {
+          if (window.RepoCodeUtils && typeof window.RepoCodeUtils.severityKeyFor === "function") {
+            return window.RepoCodeUtils.severityKeyFor(finding);
+          }
+          const candidate =
+            finding.severityKey && ["error", "warning", "info"].indexOf(finding.severityKey) !== -1
+              ? finding.severityKey
+              : finding.legacySeverity;
+          if (candidate === "error" || candidate === "warning" || candidate === "info") {
+            return candidate;
+          }
+          const raw = String(finding.severity || "warning").toLowerCase();
+          return raw === "error" || raw === "info" ? raw : "warning";
+        })();
+        const level =
+          window.RepoCodeUtils && typeof window.RepoCodeUtils.normalizeSeverity === "function"
+            ? window.RepoCodeUtils.normalizeSeverity(finding.severity)
+            : clip(finding.severity || "Medium", 20);
+        return {
+          path: clip(finding.path || finding.filePath, 240),
+          line: safeNumber(finding.line, 0) || null,
+          severity: legacy,
+          severityLevel: clip(level, 20),
+          classification: clip(finding.classification, 60),
+          classificationLabel: clip(finding.classificationLabel, 80),
+          title: clip(finding.title, 180),
+          message: clip(finding.message, 500),
+          evidence: clip(finding.evidence, 300),
+          beginnerExplanation: clip(finding.beginnerExplanation || finding.explanation, 500),
+          whyItMatters: clip(finding.whyItMatters, 400),
+          suggestion: clip(finding.suggestion, 400),
+          suggestedCorrection: clip(finding.suggestedCorrection || finding.suggestion, 400),
+          confidence: clip(finding.confidence || "medium", 20),
+          reviewStatus: clip(finding.reviewStatus || "", 30),
+          reviewLabel: clip(finding.reviewLabel || "", 60),
+        };
+      })
       .filter((finding) => finding.path || finding.title);
 
+    const scanSummary = report.scanSummary || analysis.scanSummary || {};
+    const metrics = report.metrics || {};
     const staticInput = {
       available: analysis.available === true,
       treeAvailable: report.treeAvailable === true,
       collectionFailed: analysis.collectionFailed === true,
       filesAnalyzed: safeNumber(analysis.filesAnalyzed, 0),
+      filesSelected: safeNumber(scanSummary.selected, safeNumber(analysis.filesSelected, 0)),
       totalSourceFiles: safeNumber(analysis.totalSourceFiles, 0),
       limitReached: analysis.limitReached === true,
       truncated: analysis.truncated === true,
       rateLimited: analysis.rateLimited === true,
       totalBeforeCaps: safeNumber(analysis.totalBeforeCaps, safeNumber(counts.total, 0)),
+      coveragePercent: safeNumber(scanSummary.coveragePercent, 0),
+      coverageFormula: clip(
+        scanSummary.coverageFormula ||
+        "Coverage = Successfully analysed files / Supported files selected for analysis × 100",
+        200
+      ),
+      coverageNote: clip(
+        scanSummary.coverageNote ||
+        "Coverage is processing coverage of the selected supported source files, not bug-detection accuracy.",
+        240
+      ),
+      severityCounts: {
+        Critical: safeNumber(analysis.severityCounts && analysis.severityCounts.Critical, 0),
+        High: safeNumber(analysis.severityCounts && analysis.severityCounts.High, 0),
+        Medium: safeNumber(analysis.severityCounts && analysis.severityCounts.Medium, 0),
+        Low: safeNumber(analysis.severityCounts && analysis.severityCounts.Low, 0),
+        Informational: safeNumber(analysis.severityCounts && analysis.severityCounts.Informational, 0),
+      },
       counts: {
         error: safeNumber(counts.error, 0),
         warning: safeNumber(counts.warning, 0),
@@ -302,6 +357,185 @@
         total: safeNumber(counts.total, rawFindings.length),
       },
     };
+
+    const scanInput = {
+      mode: clip(scanSummary.scanModeLabel || metrics.scanModeLabel || "", 80),
+      durationMs: safeNumber(
+        scanSummary.durationMs !== undefined ? scanSummary.durationMs : report.scanDurationMs,
+        0
+      ),
+      retryCount: safeNumber(report.retryCount, 0),
+      discovered: safeNumber(scanSummary.discovered, 0),
+      supported: safeNumber(scanSummary.supported, 0),
+      selected: safeNumber(scanSummary.selected, 0),
+      analyzed: safeNumber(scanSummary.analyzed, 0),
+      skipped: safeNumber(scanSummary.skipped, 0),
+      failed: safeNumber(scanSummary.failed, 0),
+      coveragePercent: safeNumber(scanSummary.coveragePercent, 0),
+      coverageFormula: staticInput.coverageFormula,
+      coverageNote: staticInput.coverageNote,
+      limitsAreUpperBounds: true,
+      limits: {
+        maxFiles: safeNumber(scanSummary.limits && scanSummary.limits.maxFiles, 0),
+        maxFileBytes: safeNumber(scanSummary.limits && scanSummary.limits.maxFileBytes, 0),
+        maxTotalChars: safeNumber(scanSummary.limits && scanSummary.limits.maxTotalChars, 0),
+      },
+      skippedReasons: (Array.isArray(scanSummary.reasons) ? scanSummary.reasons : [])
+        .slice(0, 8)
+        .map((reason) => ({
+          reason: clip(reason && reason.label, 120),
+          source: clip(reason && reason.source, 20),
+          count: safeNumber(reason && reason.count, 0),
+          sampleFiles: (Array.isArray(reason && reason.samples) ? reason.samples : [])
+            .slice(0, 3)
+            .map((item) => clip(item, 240))
+            .filter(Boolean),
+        }))
+        .filter((reason) => reason.reason),
+      failedSamples: (Array.isArray(scanSummary.failedSamples) ? scanSummary.failedSamples : [])
+        .slice(0, 8)
+        .map((item) => ({
+          path: clip(item && item.path, 240),
+          status: safeNumber(item && item.status, 0),
+          reason: clip(item && (item.reason || item.message), 200),
+        }))
+        .filter((item) => item.path),
+      tree: {
+        mode: clip(scanSummary.tree && scanSummary.tree.mode, 80),
+        truncated: Boolean(scanSummary.tree && scanSummary.tree.truncated),
+        entryLimitReached: Boolean(scanSummary.tree && scanSummary.tree.entryLimitReached),
+      },
+    };
+
+    const arch = report.architecture || {};
+    const architectureInput = {
+      available: arch.available === true,
+      summary: clip(arch.summary, 1800),
+      entryPoints: (Array.isArray(arch.entryPoints) ? arch.entryPoints : [])
+        .slice(0, 8)
+        .map((item) => ({
+          path: clip(item && item.path, 240),
+          reason: clip(item && item.reason, 160),
+          evidence: clip(item && item.evidence, 160),
+        }))
+        .filter((item) => item.path),
+      routes: (Array.isArray(arch.routes) ? arch.routes : [])
+        .slice(0, 12)
+        .map((item) => ({
+          path: clip(item && item.path, 240),
+          line: safeNumber(item && item.line, 0) || null,
+          method: clip(item && item.method, 20),
+          route: clip(item && item.route, 160),
+        }))
+        .filter((item) => item.route || item.path),
+      modules: (Array.isArray(arch.modules) ? arch.modules : [])
+        .slice(0, 10)
+        .map((item) => ({
+          path: clip(item && item.path, 240),
+          role: clip(item && item.role, 80),
+          summary: clip(item && item.summary, 200),
+        }))
+        .filter((item) => item.path),
+      localDependencies: (Array.isArray(arch.localDependencies) ? arch.localDependencies : [])
+        .slice(0, 12)
+        .map((item) => ({
+          from: clip(item && item.from, 240),
+          to: clip(item && item.to, 240),
+          line: safeNumber(item && item.line, 0) || null,
+        }))
+        .filter((item) => item.from && item.to),
+      missingReferences: (Array.isArray(arch.missingReferences) ? arch.missingReferences : [])
+        .slice(0, 8)
+        .map((item) => ({
+          path: clip(item && item.path, 240),
+          line: safeNumber(item && item.line, 0) || null,
+          specifier: clip(item && item.specifier, 200),
+        }))
+        .filter((item) => item.path || item.specifier),
+      limitations: clip(arch.limitations, 400),
+    };
+
+    const dep = report.dependencyReview || config.dependencyReview || {};
+    const dependencyInput = {
+      available: Boolean(report.dependencyReview || config.dependencyReview),
+      ecosystems: (Array.isArray(dep.ecosystems) ? dep.ecosystems : [])
+        .slice(0, CONTEXT_LIST_LIMIT)
+        .map((item) => clip(item, 60))
+        .filter(Boolean),
+      manifests: (Array.isArray(dep.manifests) ? dep.manifests : [])
+        .slice(0, CONTEXT_LIST_LIMIT)
+        .map((item) => ({
+          path: clip(item && item.path, 240),
+          ecosystem: clip(item && item.ecosystem, 60),
+          detail: clip(item && item.detail, 240),
+        }))
+        .filter((item) => item.path),
+      declaredCount: safeNumber(dep.declaredCount, 0),
+      missingDependencies: (Array.isArray(dep.missingDependencies) ? dep.missingDependencies : [])
+        .slice(0, 8)
+        .map((item) => ({
+          name: clip(item && item.name, 120),
+          path: clip(item && item.path, 240),
+          line: safeNumber(item && item.line, 0) || null,
+          evidence: clip(item && item.evidence, 240),
+          manifest: clip(item && item.manifest, 120),
+        }))
+        .filter((item) => item.name),
+      suspiciousConfig: (Array.isArray(dep.suspiciousConfig) ? dep.suspiciousConfig : [])
+        .slice(0, 8)
+        .map((item) => ({
+          path: clip(item && item.path, 240),
+          line: safeNumber(item && item.line, 0) || null,
+          message: clip(item && item.message, 200),
+          evidence: clip(item && item.evidence, 200),
+        }))
+        .filter((item) => item.path || item.message),
+      envVarsReferenced: (Array.isArray(dep.envVarsReferenced) ? dep.envVarsReferenced : [])
+        .slice(0, 12)
+        .map((item) => clip(typeof item === "string" ? item : item && item.name, 100))
+        .filter(Boolean),
+      missingEnvExample: dep.missingEnvExample === true,
+      outdatedDependencies: (Array.isArray(dep.outdatedDependencies) ? dep.outdatedDependencies : [])
+        .slice(0, 5)
+        .map((item) =>
+          typeof item === "string"
+            ? clip(item, 160)
+            : clip(`${(item && item.name) || "dependency"} ${(item && item.current) || ""} -> ${(item && item.latest) || ""}`, 160)
+        )
+        .filter(Boolean),
+      outdatedCheck: clip(
+        dep.outdatedCheck ||
+        "Outdated versions were not checked against a package registry; no dependency is claimed to be outdated.",
+        300
+      ),
+    };
+
+    const finder = report.contributionFinder || {};
+    const inferredOpportunities = (
+      Array.isArray(finder.inferredOpportunities) ? finder.inferredOpportunities : []
+    )
+      .slice(0, CONTEXT_LIST_LIMIT)
+      .map((item) => ({
+        title: clip(item && item.title, 180),
+        kind: clip(item && item.kind, 40),
+        category: clip(item && item.category, 40),
+        detail: clip(item && item.detail, 400),
+        evidence: clip(item && item.evidence, 300),
+        path: clip(item && item.path, 240),
+        line: safeNumber(item && item.line, 0) || null,
+        beginnerFriendly: item && item.beginnerFriendly === true,
+        confidence: clip(item && item.confidence, 20),
+        requiresManualReview: !(item && item.requiresManualReview === false),
+        skillsRequired: (Array.isArray(item && item.skillsRequired) ? item.skillsRequired : [])
+          .slice(0, 6)
+          .map((skill) => clip(skill, 80))
+          .filter(Boolean),
+        firstSteps: (Array.isArray(item && item.firstSteps) ? item.firstSteps : [])
+          .slice(0, 4)
+          .map((step) => clip(step, 220))
+          .filter(Boolean),
+      }))
+      .filter((item) => item.title);
 
     const confirmedFindings = (Array.isArray(report.findings) ? report.findings : [])
       .filter((finding) => finding && finding.tone !== "possible")
@@ -378,6 +612,11 @@
       confirmedFindings,
       possibleConcerns,
       codeFindings,
+      scan: scanInput,
+      architecture: architectureInput,
+      dependencyReview: dependencyInput,
+      inferredOpportunities,
+      inferredOpportunitiesNote: clip(finder.note, 500),
       health,
       starterTasks,
       warnings: (Array.isArray(report.warnings) ? report.warnings : [])
@@ -398,6 +637,12 @@
 
     return {
       card,
+      workspace: byId("ra-workspace"),
+      sidebar: byId("ra-ai-sidebar"),
+      resizer: byId("ra-ai-resizer"),
+      toggle: byId("ra-ai-toggle"),
+      collapse: byId("ra-ai-collapse"),
+      thread: byId("ra-ai-thread"),
       form: byId("ra-ai-form"),
       question: byId("ra-ai-question"),
       ask: byId("ra-ai-ask"),
@@ -494,7 +739,11 @@
     elements.log.hidden = false;
     elements.empty.hidden = true;
     updateControls();
-    elements.log.scrollTop = elements.log.scrollHeight;
+    if (elements.thread) {
+      elements.thread.scrollTop = elements.thread.scrollHeight;
+    } else {
+      elements.log.scrollTop = elements.log.scrollHeight;
+    }
   }
 
   function abortPendingRequest() {
@@ -678,7 +927,7 @@
       if (!response.ok || !data || data.ok !== true) {
         const failure = new Error(
           (data && data.error && typeof data.error.message === "string" && data.error.message) ||
-            `The AI backend returned HTTP ${response.status}. The built-in analyzer results above are still valid.`
+          `The AI backend returned HTTP ${response.status}. The built-in analyzer results above are still valid.`
         );
         failure.code = data && data.error && data.error.code;
         failure.userMessage = true;
@@ -894,6 +1143,198 @@
     }
   }
 
+  /* ----------------------------------------------------------------------
+     Resizable / collapsible right sidebar controls
+     ---------------------------------------------------------------------- */
+  const SIDEBAR_STORAGE_KEY = "opensource-buddy:repository-analyzer:ai-sidebar";
+  const DEFAULT_SIDEBAR_WIDTH = 380;
+  const MIN_SIDEBAR_WIDTH = 280;
+  const MAX_SIDEBAR_WIDTH = 640;
+  const MIN_MAIN_WIDTH = 380;
+
+  let sidebarWidth = DEFAULT_SIDEBAR_WIDTH;
+  let sidebarCollapsed = false;
+
+  function readSidebarPrefs() {
+    try {
+      const raw = window.localStorage && window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && Number.isFinite(Number(parsed.width))) {
+        sidebarWidth = Number(parsed.width);
+      }
+      if (parsed && typeof parsed.collapsed === "boolean") {
+        sidebarCollapsed = parsed.collapsed;
+      }
+    } catch (error) {
+      /* ignore unavailable storage */
+    }
+  }
+
+  function saveSidebarPrefs() {
+    try {
+      if (window.localStorage) {
+        window.localStorage.setItem(
+          SIDEBAR_STORAGE_KEY,
+          JSON.stringify({ width: sidebarWidth, collapsed: sidebarCollapsed })
+        );
+      }
+    } catch (error) {
+      /* ignore unavailable storage */
+    }
+  }
+
+  function clampSidebarWidth(value) {
+    let max = MAX_SIDEBAR_WIDTH;
+    if (elements && elements.workspace) {
+      const rect = elements.workspace.getBoundingClientRect();
+      if (rect.width > 0) {
+        const byRatio = Math.floor(rect.width * 0.52);
+        const byMain = Math.floor(rect.width - MIN_MAIN_WIDTH - 14);
+        max = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, byRatio, byMain));
+      }
+    }
+    return Math.max(MIN_SIDEBAR_WIDTH, Math.min(max, Math.round(value)));
+  }
+
+  function applySidebarWidth(width, persist) {
+    sidebarWidth = clampSidebarWidth(width);
+    if (elements && elements.workspace) {
+      elements.workspace.style.setProperty("--ra-ai-width", `${sidebarWidth}px`);
+    }
+    if (elements && elements.resizer) {
+      elements.resizer.setAttribute("aria-valuenow", String(sidebarWidth));
+    }
+    if (persist) {
+      saveSidebarPrefs();
+    }
+  }
+
+  function setSidebarCollapsed(collapsed, persist) {
+    sidebarCollapsed = Boolean(collapsed);
+    if (elements && elements.workspace) {
+      elements.workspace.classList.toggle("is-ai-collapsed", sidebarCollapsed);
+    }
+    if (elements && elements.toggle) {
+      elements.toggle.setAttribute("aria-expanded", String(!sidebarCollapsed));
+      elements.toggle.textContent = sidebarCollapsed ? "Show AI Assistant" : "Hide AI Assistant";
+    }
+    if (persist) {
+      saveSidebarPrefs();
+    }
+  }
+
+  function initSidebarControls() {
+    if (!elements || !elements.workspace) {
+      return;
+    }
+
+    readSidebarPrefs();
+    applySidebarWidth(sidebarWidth, false);
+    setSidebarCollapsed(sidebarCollapsed, false);
+
+    if (elements.toggle) {
+      elements.toggle.addEventListener("click", () => {
+        setSidebarCollapsed(!sidebarCollapsed, true);
+        if (!sidebarCollapsed && elements.question && !elements.question.disabled) {
+          elements.question.focus();
+        }
+      });
+    }
+
+    if (elements.collapse) {
+      elements.collapse.addEventListener("click", () => {
+        setSidebarCollapsed(true, true);
+        if (elements.toggle) {
+          elements.toggle.focus();
+        }
+      });
+    }
+
+    if (elements.resizer) {
+      let dragging = false;
+      let startX = 0;
+      let startWidth = sidebarWidth;
+
+      elements.resizer.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0 && event.pointerType === "mouse") {
+          return;
+        }
+        dragging = true;
+        startX = event.clientX;
+        startWidth = sidebarWidth;
+        elements.workspace.classList.add("is-resizing");
+        if (typeof elements.resizer.setPointerCapture === "function") {
+          try {
+            elements.resizer.setPointerCapture(event.pointerId);
+          } catch (error) {
+            /* ignore */
+          }
+        }
+        event.preventDefault();
+      });
+
+      elements.resizer.addEventListener("pointermove", (event) => {
+        if (!dragging) return;
+        const delta = startX - event.clientX;
+        applySidebarWidth(startWidth + delta, false);
+      });
+
+      const stopDrag = (event) => {
+        if (!dragging) return;
+        dragging = false;
+        elements.workspace.classList.remove("is-resizing");
+        if (typeof elements.resizer.releasePointerCapture === "function" && event) {
+          try {
+            elements.resizer.releasePointerCapture(event.pointerId);
+          } catch (error) {
+            /* ignore */
+          }
+        }
+        saveSidebarPrefs();
+      };
+
+      elements.resizer.addEventListener("pointerup", stopDrag);
+      elements.resizer.addEventListener("pointercancel", stopDrag);
+
+      elements.resizer.addEventListener("dblclick", () => {
+        applySidebarWidth(DEFAULT_SIDEBAR_WIDTH, true);
+      });
+
+      elements.resizer.addEventListener("keydown", (event) => {
+        const step = event.shiftKey ? 40 : 16;
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          applySidebarWidth(sidebarWidth + step, true);
+        } else if (event.key === "ArrowRight") {
+          event.preventDefault();
+          applySidebarWidth(sidebarWidth - step, true);
+        } else if (event.key === "Home") {
+          event.preventDefault();
+          applySidebarWidth(MIN_SIDEBAR_WIDTH, true);
+        } else if (event.key === "End") {
+          event.preventDefault();
+          applySidebarWidth(MAX_SIDEBAR_WIDTH, true);
+        }
+      });
+    }
+
+    if (elements.question) {
+      elements.question.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          askQuestion();
+        }
+      });
+    }
+
+    window.addEventListener("resize", () => {
+      if (!sidebarCollapsed && elements && elements.workspace) {
+        applySidebarWidth(sidebarWidth, false);
+      }
+    });
+  }
+
   function init() {
     if (initialized) {
       return;
@@ -907,6 +1348,7 @@
     elements.form.addEventListener("submit", onFormSubmit);
     elements.card.addEventListener("click", onCardClick);
     elements.clear.addEventListener("click", onClearClick);
+    initSidebarControls();
     updateControls();
     initialized = true;
     checkStatus();

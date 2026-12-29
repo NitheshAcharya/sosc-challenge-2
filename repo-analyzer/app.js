@@ -43,6 +43,12 @@
       openCount: byId("ra-open-count"),
       branchBadge: byId("ra-branch-badge"),
       modeNote: byId("ra-mode-note"),
+      scanMode: byId("ra-scan-mode"),
+      resultsActions: byId("ra-results-actions"),
+      exportJson: byId("ra-export-json"),
+      exportMarkdown: byId("ra-export-markdown"),
+      retryFailed: byId("ra-retry-failed"),
+      retryStatus: byId("ra-retry-status"),
       rate: byId("ra-rate"),
       notice: byId("ra-notice"),
       noticeList: byId("ra-notice-list"),
@@ -82,8 +88,34 @@
       scanFailed: byId("ra-scan-failed"),
       scanCoverage: byId("ra-scan-coverage"),
       scanCoverageNote: byId("ra-scan-coverage-note"),
+      scanDuration: byId("ra-scan-duration"),
       scanReasons: byId("ra-scan-reasons"),
       scanFailures: byId("ra-scan-failures"),
+      dashRepo: byId("ra-dash-repo"),
+      dashBranch: byId("ra-dash-branch"),
+      dashMode: byId("ra-dash-mode"),
+      dashDuration: byId("ra-dash-duration"),
+      dashDiscovered: byId("ra-dash-discovered"),
+      dashSupported: byId("ra-dash-supported"),
+      dashSelected: byId("ra-dash-selected"),
+      dashAnalyzed: byId("ra-dash-analyzed"),
+      dashSkipped: byId("ra-dash-skipped"),
+      dashFailed: byId("ra-dash-failed"),
+      dashCoverage: byId("ra-dash-coverage"),
+      dashLanguages: byId("ra-dash-languages"),
+      dashSeverity: byId("ra-dash-severity"),
+      dashCoverageNote: byId("ra-dash-coverage-note"),
+      architectureSummary: byId("ra-architecture-summary"),
+      architectureEntries: byId("ra-architecture-entries"),
+      architectureRoutes: byId("ra-architecture-routes"),
+      architectureModules: byId("ra-architecture-modules"),
+      architectureMissing: byId("ra-architecture-missing"),
+      architectureLimitations: byId("ra-architecture-limitations"),
+      dependencyManifests: byId("ra-dependency-manifests"),
+      dependencyMissing: byId("ra-dependency-missing"),
+      dependencySuspicious: byId("ra-dependency-suspicious"),
+      dependencyEnv: byId("ra-dependency-env"),
+      dependencyOutdated: byId("ra-dependency-outdated"),
 
       treeMeta: byId("ra-tree-meta"),
       tree: byId("ra-tree"),
@@ -112,12 +144,16 @@
       codeLanguageFilter: byId("ra-code-language-filter"),
       codeFileFilter: byId("ra-code-file-filter"),
       codeClassFilter: byId("ra-code-class-filter"),
+      codeLevelFilter: byId("ra-code-level-filter"),
       codeEmpty: byId("ra-code-empty"),
       codeList: byId("ra-code-list"),
 
       oppsMeta: byId("ra-opps-meta"),
       oppsList: byId("ra-opps-list"),
       oppsEmpty: byId("ra-opps-empty"),
+      inferredSection: byId("ra-inferred-section"),
+      inferredMeta: byId("ra-inferred-meta"),
+      inferredList: byId("ra-inferred-list"),
       starterSection: byId("ra-starter-section"),
       starterList: byId("ra-starter-list"),
 
@@ -295,9 +331,133 @@
     }
   }
 
+  function triggerDownload(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function setActionStatus(message) {
+    if (!state || !state.elements) return;
+    if (state.elements.retryStatus) {
+      state.elements.retryStatus.textContent = message || "";
+    }
+    if (state.elements.liveRegion && message) {
+      state.elements.liveRegion.textContent = message;
+    }
+  }
+
+  function exportReport(format) {
+    if (!state || !state.report) {
+      return;
+    }
+    if (!window.RepoExport || typeof window.RepoExport.toJson !== "function") {
+      setActionStatus("Export is not available because the export module failed to load.");
+      return;
+    }
+    try {
+      const isMarkdown = format === "markdown";
+      const content = isMarkdown
+        ? window.RepoExport.toMarkdown(state.report)
+        : window.RepoExport.toJson(state.report, 2);
+      const filename = window.RepoExport.suggestedFileName(
+        state.report,
+        isMarkdown ? "md" : "json"
+      );
+      triggerDownload(
+        filename,
+        content,
+        isMarkdown ? "text/markdown;charset=utf-8" : "application/json;charset=utf-8"
+      );
+      setActionStatus(`Exported ${isMarkdown ? "Markdown" : "JSON"} report (${filename}). Secrets and full source files are not included.`);
+    } catch (error) {
+      setActionStatus("The report could not be exported. Re-run the analysis and try again.");
+    }
+  }
+
+  async function retryFailedDownloads() {
+    if (!state || !state.report || !state.parsed) {
+      return;
+    }
+    if (!window.RepoCollect || typeof window.RepoCollect.retryFailed !== "function") {
+      setActionStatus("Retry is not available in this build.");
+      return;
+    }
+    if (state.controller) {
+      state.controller.abort();
+    }
+    const controller = new AbortController();
+    state.controller = controller;
+    if (state.elements.retryFailed) state.elements.retryFailed.disabled = true;
+    setActionStatus("Retrying failed file downloads…");
+    setLoading(
+      true,
+      "Retrying failed file downloads…",
+      "Only files that failed during the last run are requested again."
+    );
+    try {
+      const report = await window.RepoCollect.retryFailed(state.parsed, {
+        signal: controller.signal,
+        onProgress: (title, detail) => {
+          if (!controller.signal.aborted) setLoading(true, title, detail);
+        },
+      });
+      if (controller.signal.aborted || state.controller !== controller) {
+        return;
+      }
+      mergeIssueDetailIntoReport(report);
+      renderReport(report, state.parsed);
+      setLoading(false);
+      const remaining = report.scanSummary ? Number(report.scanSummary.failed) || 0 : 0;
+      setActionStatus(
+        remaining > 0
+          ? `Retry finished. ${remaining} selected file(s) still could not be downloaded.`
+          : "Retry finished. All previously failed downloads succeeded."
+      );
+    } catch (error) {
+      if (error && error.name === "AbortError") {
+        return;
+      }
+      if (state.controller !== controller) {
+        return;
+      }
+      setLoading(false);
+      if (state.elements.retryFailed) state.elements.retryFailed.disabled = false;
+      const message =
+        error && error.userMessage
+          ? error.userMessage
+          : "The retry request failed. Check your connection and try again.";
+      setActionStatus(message);
+    }
+  }
+
   function onResultsClick(event) {
     if (!state || !state.report) {
       return;
+    }
+
+    const actionButton = event.target.closest("button");
+
+    if (actionButton) {
+      if (actionButton.id === "ra-export-json") {
+        exportReport("json");
+        return;
+      }
+      if (actionButton.id === "ra-export-markdown") {
+        exportReport("markdown");
+        return;
+      }
+      if (actionButton.id === "ra-retry-failed") {
+        retryFailedDownloads();
+        return;
+      }
     }
 
     const toggle = event.target.closest("[data-tree-toggle]");
@@ -363,7 +523,7 @@
     }
 
     const key = select.dataset.codeSelect;
-    if (key !== "language" && key !== "file" && key !== "classification") {
+    if (key !== "language" && key !== "file" && key !== "classification" && key !== "level") {
       return;
     }
 
@@ -397,6 +557,7 @@
     }
 
     el.submit.disabled = Boolean(visible);
+    if (el.retryFailed) el.retryFailed.disabled = Boolean(visible);
     el.submit.classList.toggle("is-loading", Boolean(visible));
     el.app.classList.toggle("is-busy", Boolean(visible));
     el.app.setAttribute("aria-busy", String(Boolean(visible)));
@@ -451,18 +612,35 @@
     state.selectedIssueNumber = selectedNumber;
     state.codeFilter = {
       severity: "all",
+      level: "all",
       language: "all",
       file: "all",
       classification: "all",
     };
 
+    if (el.resultsActions) {
+      el.resultsActions.hidden = false;
+    }
+    if (el.retryStatus) {
+      el.retryStatus.textContent = "";
+    }
+
     window.RepoRender.renderHeader(report, el);
     window.RepoRender.renderOverview(report, el);
+    if (typeof window.RepoRender.renderDashboard === "function") {
+      window.RepoRender.renderDashboard(report, el);
+    }
     if (typeof window.RepoRender.renderScanSummary === "function") {
       window.RepoRender.renderScanSummary(report, el);
     }
     if (typeof window.RepoRender.renderCoverage === "function") {
       window.RepoRender.renderCoverage(report, el);
+    }
+    if (typeof window.RepoRender.renderArchitecture === "function") {
+      window.RepoRender.renderArchitecture(report, el);
+    }
+    if (typeof window.RepoRender.renderDependencyReview === "function") {
+      window.RepoRender.renderDependencyReview(report, el);
     }
     window.RepoRender.renderTree(report, el);
     window.RepoRender.renderTreeMeta(report, el);
@@ -472,7 +650,24 @@
     window.RepoRender.renderEmptyFileDetails(el);
     window.RepoRender.renderIssues(report, el, state.codeFilter);
     window.RepoRender.renderOpportunities(report, el, selectedNumber);
+    if (typeof window.RepoRender.renderInferredOpportunities === "function") {
+      window.RepoRender.renderInferredOpportunities(report, el);
+    }
     window.RepoRender.renderHealth(report, el);
+
+    const failedCount = report.scanSummary ? Number(report.scanSummary.failed) || 0 : 0;
+    if (el.retryFailed) {
+      el.retryFailed.hidden = failedCount <= 0;
+      const lastRun =
+        window.RepoCollect && typeof window.RepoCollect.getLastRun === "function"
+          ? window.RepoCollect.getLastRun()
+          : null;
+      el.retryFailed.disabled = !lastRun || lastRun.failedCount <= 0;
+      el.retryFailed.textContent =
+        failedCount > 0
+          ? `Retry ${failedCount} failed download${failedCount === 1 ? "" : "s"}`
+          : "Retry failed downloads";
+    }
 
     if (window.RepoAIAssistant && typeof window.RepoAIAssistant.setReport === "function") {
       window.RepoAIAssistant.setReport(report);
@@ -536,8 +731,10 @@
     );
 
     try {
+      const scanMode = el.scanMode ? el.scanMode.value : "";
       const report = await window.RepoCollect.collectReport(parsed, {
         signal: controller.signal,
+        config: scanMode ? { scanMode } : undefined,
         onProgress: (title, detail) => {
           if (!controller.signal.aborted) {
             setLoading(true, title, detail);
@@ -613,6 +810,7 @@
       selectedIssueNumber: null,
       codeFilter: {
         severity: "all",
+        level: "all",
         language: "all",
         file: "all",
         classification: "all",
@@ -621,6 +819,20 @@
     };
 
     elements.form.addEventListener("submit", onSubmit);
+
+    if (elements.scanMode) {
+      if (window.RepoConfig && typeof window.RepoConfig.resolve === "function") {
+        const resolved = window.RepoConfig.resolve();
+        if (resolved && resolved.scanMode) {
+          elements.scanMode.value = resolved.scanMode;
+        }
+      }
+      elements.scanMode.addEventListener("change", () => {
+        if (window.RepoConfig && typeof window.RepoConfig.saveSettings === "function") {
+          window.RepoConfig.saveSettings({ scanMode: elements.scanMode.value });
+        }
+      });
+    }
 
     if (elements.tabs.length > 0) {
       elements.tabs.forEach((tab) => {

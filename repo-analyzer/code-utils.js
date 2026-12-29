@@ -88,6 +88,154 @@
     "documentation",
   ]);
 
+  /* Canonical severity scale used in reports and exports. Legacy analyzer
+     severities (error / warning / info) are kept as a compatibility key so
+     existing filters and counts keep working. */
+  const SEVERITY_LEVELS = Object.freeze([
+    "Critical",
+    "High",
+    "Medium",
+    "Low",
+    "Informational",
+  ]);
+
+  const SEVERITY_RANK = Object.freeze({
+    Critical: 0,
+    High: 1,
+    Medium: 2,
+    Low: 3,
+    Informational: 4,
+  });
+
+  const REVIEW_LABELS = Object.freeze({
+    confirmed: "Confirmed by rule",
+    "manual-review": "Manual review needed",
+  });
+
+  function normalizeSeverity(value) {
+    const raw = String(value === null || value === undefined ? "" : value)
+      .trim()
+      .toLowerCase();
+    if (raw === "critical") return "Critical";
+    if (raw === "high" || raw === "error") return "High";
+    if (raw === "medium" || raw === "warning" || raw === "warn") return "Medium";
+    if (raw === "low") return "Low";
+    if (raw === "informational" || raw === "info" || raw === "note") return "Informational";
+    return "Medium";
+  }
+
+  function legacySeverityFor(value) {
+    const level = normalizeSeverity(value);
+    if (level === "Critical" || level === "High") return "error";
+    if (level === "Informational") return "info";
+    return "warning";
+  }
+
+  function severityKeyFor(finding) {
+    if (finding && (finding.severityKey === "error" || finding.severityKey === "warning" || finding.severityKey === "info")) {
+      return finding.severityKey;
+    }
+    if (finding && (finding.legacySeverity === "error" || finding.legacySeverity === "warning" || finding.legacySeverity === "info")) {
+      return finding.legacySeverity;
+    }
+    return legacySeverityFor(finding && finding.severity);
+  }
+
+  function severityRankFor(finding) {
+    const level = normalizeSeverity(finding && finding.severity);
+    return Object.prototype.hasOwnProperty.call(SEVERITY_RANK, level)
+      ? SEVERITY_RANK[level]
+      : SEVERITY_RANK.Medium;
+  }
+
+  function normalizeReviewStatus(value) {
+    const raw = String(value || "").trim().toLowerCase();
+    if (raw === "confirmed" || raw === "confirmed-by-rule") return "confirmed";
+    if (raw === "manual" || raw === "manual-review" || raw === "needs-review" || raw === "unconfirmed") {
+      return "manual-review";
+    }
+    return "";
+  }
+
+  function reviewLabelFor(status) {
+    return REVIEW_LABELS[status] || REVIEW_LABELS["manual-review"];
+  }
+
+  const WHY_IT_MATTERS = Object.freeze({
+    security: "Security mistakes can expose data, let attackers run code, or weaken access control. This needs a careful human check before changing anything.",
+    correctness: "Incorrect logic can make the program behave differently from what the author intended, especially for edge cases or unusual input.",
+    "error-handling": "Errors that are ignored or hidden can turn a small failure into a crash or make debugging much harder.",
+    syntax: "Syntax or parse errors can stop the file from loading or compiling at all.",
+    accessibility: "Accessibility gaps can prevent people who use keyboards or assistive technology from using the interface.",
+    resources: "Missing or broken resource paths can leave pages without styles, scripts or images.",
+    maintainability: "Hard-to-follow or duplicated code is easier to break when someone changes it later.",
+    performance: "Expensive patterns can slow the program down when data grows.",
+    testing: "Automated tests help catch regressions, but missing tests are an opportunity, not proof of a bug.",
+    dependency: "Dependency and manifest mismatches can make installs unreproducible or fail in a fresh environment.",
+    configuration: "Configuration problems can cause surprising behaviour or make local setup harder to reproduce.",
+    documentation: "Clear documentation helps new contributors install, run and trust the project.",
+    structure: "A clear structure makes it easier to find where behaviour lives and to contribute safely.",
+    analysis: "This is a note about the analysis itself, not a confirmed defect in the code.",
+  });
+
+  function whyItMattersFor(category, classification) {
+    const key = String(category || "").toLowerCase();
+    if (WHY_IT_MATTERS[key]) return WHY_IT_MATTERS[key];
+    if (classification === "security-concern") return WHY_IT_MATTERS.security;
+    if (classification === "documentation") return WHY_IT_MATTERS.documentation;
+    if (classification === "confirmed-error") return WHY_IT_MATTERS.correctness;
+    return "This pattern is worth reviewing because it can hide problems or surprise future maintainers, though it may be intentional in this context.";
+  }
+
+  const SECRET_PATTERNS = Object.freeze([
+    [/(-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----)/g, "$1[REDACTED]$2"],
+    [/((?:api[_-]?key|secret(?:[_-]?key)?|access[_-]?token|auth[_-]?token|token|password|passwd|pwd|client[_-]?secret|private[_-]?key)\s*[:=]\s*['"])([^'"\s]{4,})(['"])/gi, "$1[REDACTED]$3"],
+    [/((?:DATABASE_URL|DB_PASSWORD|SECRET_KEY|AWS_SECRET_ACCESS_KEY|GROQ_API_KEY|OPENAI_API_KEY|GITHUB_TOKEN|API_KEY|AUTH_TOKEN)\s*[:=]\s*)([^\s'"`]{4,})/g, "$1[REDACTED]"],
+    [/(Bearer\s+)[A-Za-z0-9._~+\/-]{8,}=*/g, "$1[REDACTED]"],
+    [/\b(?:gsk_[A-Za-z0-9]{10,}|AIza[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_-]{8,}|pk_(?:live|test)_[A-Za-z0-9]{8,}|rk_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{12,}|ASIA[0-9A-Z]{12,})\b/g, "[REDACTED]"],
+    [/(https?:\/\/[^\/\s:@]+:)([^\/\s@]+)(@)/g, "$1[REDACTED]$3"],
+  ]);
+
+  /* Remove common secret-looking values before showing evidence, writing
+     exports, or sending context to the optional AI assistant. */
+  function redactSensitiveText(value) {
+    let text = value === null || value === undefined ? "" : String(value);
+    if (!text) return "";
+    SECRET_PATTERNS.forEach(([pattern, replacement]) => {
+      text = text.replace(pattern, replacement);
+    });
+    return text;
+  }
+
+  function redactDeep(value, depth) {
+    if ((depth || 0) > 12) return "[truncated]";
+    if (typeof value === "string") return redactSensitiveText(value);
+    if (Array.isArray(value)) return value.map((item) => redactDeep(item, (depth || 0) + 1));
+    if (value && typeof value === "object") {
+      const out = {};
+      Object.keys(value).forEach((key) => {
+        if (/^(apiKey|api_key|secret|token|password|authorization)$/i.test(key)) {
+          out[key] = "[REDACTED]";
+        } else {
+          out[key] = redactDeep(value[key], (depth || 0) + 1);
+        }
+      });
+      return out;
+    }
+    return value;
+  }
+
+  function reviewStatusFor(data) {
+    const explicit = normalizeReviewStatus(data && (data.reviewStatus || data.review));
+    if (explicit) return explicit;
+    if (data && data.confirmed === true) return "confirmed";
+    if (data && data.confirmed === false) return "manual-review";
+    const classification = data && data.classification;
+    const confidence = data && data.confidence;
+    if (classification === "confirmed-error" && confidence === "high") return "confirmed";
+    return "manual-review";
+  }
+
   const EXCLUDED_PATH_PARTS = new Set([
     "node_modules", "vendor", "dist", "build", "out", "coverage", ".git",
     "bower_components", "target", "third_party", "third-party", "__pycache__",
@@ -349,20 +497,39 @@
       } else if (lineNumber) {
         lineText = evidenceLine(lines[lineNumber - 1] || "");
       }
+      lineText = redactSensitiveText(lineText);
 
-      const severity = data.severity === "error" || data.severity === "info"
-        ? data.severity
-        : "warning";
+      const legacyInput = data.legacySeverity || data.severityKey || data.severity;
+      const severity = normalizeSeverity(data.severityLevel || data.severity || "warning");
+      const severityKey =
+        legacyInput === "error" || legacyInput === "warning" || legacyInput === "info"
+          ? legacyInput
+          : legacySeverityFor(severity);
       const category = data.category || "correctness";
       const languageId = data.language || language;
       const classification =
-        normalizeClassification(data.classification) || defaultClassification(severity, category);
-      const suggestion = data.suggestion || "Review this line and confirm whether the pattern is intentional.";
+        normalizeClassification(data.classification) ||
+        defaultClassification(severityKey, category);
+      const suggestionText = data.suggestion || "Review this line and confirm whether the pattern is intentional.";
+      const suggestion = redactSensitiveText(suggestionText);
       const confidence =
         data.confidence === "high" || data.confidence === "low" ? data.confidence : "medium";
       const detectionMethod =
         data.detectionMethod ||
         `Built-in ${languageLabel(languageId)} static check (browser-side rule-based parser)`;
+      const message = redactSensitiveText(
+        data.message || data.title || "Review this line in context."
+      );
+      const explanation = redactSensitiveText(
+        data.explanation || data.beginnerExplanation || message
+      );
+      const whyItMatters = redactSensitiveText(
+        data.whyItMatters || whyItMattersFor(category, classification)
+      );
+      const reviewStatus = reviewStatusFor(Object.assign({}, data, {
+        classification,
+        confidence,
+      }));
 
       const context = [];
       if (lineNumber) {
@@ -371,7 +538,7 @@
         for (let lineNo = start; lineNo <= end; lineNo += 1) {
           context.push({
             line: lineNo,
-            text: truncateValue(lines[lineNo - 1] || "", 220),
+            text: redactSensitiveText(truncateValue(lines[lineNo - 1] || "", 220)),
             target: lineNo === lineNumber,
           });
         }
@@ -379,6 +546,7 @@
 
       findings.push({
         path,
+        filePath: path,
         fileName: getBasename(path),
         verifiedInTree: true,
         line: lineNumber,
@@ -388,17 +556,26 @@
             : null,
         language: languageId,
         severity,
+        severityKey,
+        legacySeverity: severityKey,
+        severityLabel: severity,
         classification,
         classificationLabel: classificationLabel(classification),
         category,
         rule: data.rule,
-        title: data.title,
-        message: data.message,
+        title: redactSensitiveText(data.title || "Code finding"),
+        message,
         evidence: lineText || (lineNumber ? "(blank line)" : "(no source line available)"),
         context,
-        explanation: data.message || "",
+        explanation,
+        beginnerExplanation: explanation,
+        whyItMatters,
         suggestion,
+        suggestedCorrection: redactSensitiveText(data.suggestedCorrection || suggestion),
         confidence,
+        reviewStatus,
+        confirmed: reviewStatus === "confirmed",
+        reviewLabel: reviewLabelFor(reviewStatus),
         detectionMethod,
       });
 
@@ -534,15 +711,47 @@
       const depth = path.split("/").length;
       const inTest = isTestPath(path);
       const dir = getDirname(path);
+      const lowerPath = path.toLowerCase();
       const topDir = dir ? dir.split("/")[0] : "";
+      const entryName = getBasename(path).toLowerCase();
+      const isEntry =
+        /^(index|main|app|server|cli|__init__|manage|wsgi|asgi|program|application|bootstrap)\.[a-z0-9]+$/.test(entryName) ||
+        /(^|\/)(cmd\/[^/]+\/main\.go|src\/main\.(java|kt|c|cc|cpp)|main\.(c|cc|cpp|rs))$/i.test(path);
+      const isImportantModule =
+        /(^|\/)(auth|authentication|authorization|login|security|routes?|routers?|api|controllers?|handlers?|db|database|models?|schema|config|configs|settings|middleware|services?|core|server|controllers)(\/|\.|$)/i.test(lowerPath);
+      const isDocs = /(^|\/)(docs?|documentation|examples?|samples?)\//i.test(lowerPath);
+      const priority = inTest
+        ? "tests"
+        : isEntry
+        ? "entry"
+        : isDocs
+        ? "docs"
+        : isImportantModule
+        ? "important-module"
+        : "source";
+      const priorityReason = inTest
+        ? "Test file (useful, but lower priority than application code within a limited scan)"
+        : isEntry
+        ? "Likely entry point or startup file"
+        : isDocs
+        ? "Documentation or example source file"
+        : isImportantModule
+        ? "Important module area (auth, routing, API, database, config, middleware, services or core)"
+        : "Regular source file";
       const shallowBonus = depth === 1 ? 0 : depth === 2 ? 2 : depth === 3 ? 4 : 7;
       const sizePenalty = size !== null && size > 50000 ? 2 : 0;
       const importantDir = /^(src|app|lib|source|pkg|cmd|internal|packages|modules)$/i.test(topDir)
-        ? -2
+        ? -4
+        : /^(docs?|documentation|examples?|samples?|vendor|node_modules)$/i.test(topDir)
+        ? 12
         : 0;
-      const entryName = getBasename(path).toLowerCase();
-      const entryBonus = /^(index|main|app|server|cli|__init__)\.[a-z0-9]+$/.test(entryName) ? -1 : 0;
-      const score = shallowBonus + (inTest ? 10 : 0) + sizePenalty + importantDir + entryBonus;
+      const priorityBonus =
+        priority === "entry" ? -24 :
+        priority === "important-module" ? -14 :
+        priority === "tests" ? 22 :
+        priority === "docs" ? 16 : 0;
+      const entryBonus = isEntry ? -4 : 0;
+      const score = shallowBonus + priorityBonus + sizePenalty + importantDir + entryBonus;
 
       candidates.push({
         path,
@@ -550,6 +759,8 @@
         language,
         score,
         topDir,
+        priority,
+        priorityReason,
       });
     });
 
@@ -622,13 +833,20 @@
     }
 
     const skippedTotalLimitCount = counts.fileLimit + counts.charLimit;
+    const selectedPriorityCounts = {};
+    selected.forEach((item) => {
+      selectedPriorityCounts[item.priority] = (selectedPriorityCounts[item.priority] || 0) + 1;
+    });
 
     return {
       selected: selected.map((item) => ({
         path: item.path,
         size: item.size,
         language: item.language,
+        priority: item.priority,
+        priorityReason: item.priorityReason,
       })),
+      selectedPriorityCounts,
       discoveredCount: uniqueBlobs.length,
       totalSourceFiles,
       skippedExcludedCount: counts.excluded,
@@ -654,22 +872,129 @@
   }
 
   function sortFindings(findings) {
-    const severityRank = { error: 0, warning: 1, info: 2 };
-    const rankFor = (severity) =>
-      Object.prototype.hasOwnProperty.call(severityRank, severity) ? severityRank[severity] : 9;
     return findings.slice().sort((a, b) => {
-      const sev = rankFor(a.severity) - rankFor(b.severity);
+      const sev = severityRankFor(a) - severityRankFor(b);
       if (sev !== 0) return sev;
-      const pathCompare = a.path.localeCompare(b.path);
+      const legacyA = severityKeyFor(a);
+      const legacyB = severityKeyFor(b);
+      const legacyOrder = { error: 0, warning: 1, info: 2 };
+      if (sev === 0 && legacyOrder[legacyA] !== legacyOrder[legacyB]) {
+        return (legacyOrder[legacyA] || 0) - (legacyOrder[legacyB] || 0);
+      }
+      const pathCompare = String(a.path || "").localeCompare(String(b.path || ""));
       if (pathCompare !== 0) return pathCompare;
-      const lineA = a.line === null ? 0 : a.line;
-      const lineB = b.line === null ? 0 : b.line;
+      const lineA = a.line === null || a.line === undefined ? 0 : a.line;
+      const lineB = b.line === null || b.line === undefined ? 0 : b.line;
       if (lineA !== lineB) return lineA - lineB;
-      const colA = a.column === null ? 0 : a.column;
-      const colB = b.column === null ? 0 : b.column;
+      const colA = a.column === null || a.column === undefined ? 0 : a.column;
+      const colB = b.column === null || b.column === undefined ? 0 : b.column;
       if (colA !== colB) return colA - colB;
-      return String(a.rule).localeCompare(String(b.rule));
+      return String(a.rule || "").localeCompare(String(b.rule || ""));
     });
+  }
+
+  /* Attach the required beginner-friendly fields and canonical severity to
+     findings that do not come from the source-code collector (repository,
+     documentation, dependency and architecture checks). */
+  function normalizeFinding(finding, defaults) {
+    const source = Object.assign({}, finding || {});
+    const base = defaults || {};
+    const category = String(source.category || base.category || "configuration");
+    const rawSeverity = source.severity || source.severityLevel || source.tone || base.severity;
+    let severity;
+    if (rawSeverity === "good" || rawSeverity === "info" || rawSeverity === "muted" || rawSeverity === "neutral") {
+      severity = normalizeSeverity(rawSeverity === "good" ? "Informational" : rawSeverity === "info" ? "Low" : "Informational");
+    } else if (rawSeverity === "warn") {
+      severity = "Medium";
+    } else {
+      severity = normalizeSeverity(rawSeverity || "Low");
+    }
+    if (source.severityLevel) severity = normalizeSeverity(source.severityLevel);
+    const severityKey = severityKeyFor({ severity, severityKey: source.severityKey, legacySeverity: source.legacySeverity });
+    const confidence =
+      source.confidence === "high" || source.confidence === "low" ? source.confidence : "medium";
+    const classification =
+      normalizeClassification(source.classification) ||
+      defaultClassification(severityKey, category);
+    const reviewStatus =
+      normalizeReviewStatus(source.reviewStatus) ||
+      (source.confirmed === true ? "confirmed" : source.confirmed === false ? "manual-review" : source.tone === "good" ? "confirmed" : "manual-review");
+    const message = redactSensitiveText(source.message || source.detail || source.title || "");
+    const suggestion = redactSensitiveText(
+      source.suggestion || source.suggestedCorrection || base.suggestion || "Review the cited evidence and confirm whether a change is needed."
+    );
+    const path = typeof source.path === "string" ? source.path : typeof source.file === "string" ? source.file : "";
+    const line = Number.isFinite(Number(source.line)) && Number(source.line) > 0 ? Number(source.line) : null;
+    return Object.assign({}, source, {
+      path,
+      filePath: path,
+      fileName: path ? getBasename(path) : "",
+      line,
+      column: Number.isFinite(Number(source.column)) && Number(source.column) > 0 ? Number(source.column) : null,
+      severity,
+      severityKey,
+      legacySeverity: severityKey,
+      severityLabel: severity,
+      category,
+      title: redactSensitiveText(source.title || "Finding"),
+      message,
+      detail: redactSensitiveText(source.detail || message),
+      evidence: redactSensitiveText(source.evidence || source.detail || source.title || ""),
+      beginnerExplanation: redactSensitiveText(source.beginnerExplanation || source.explanation || message),
+      explanation: redactSensitiveText(source.explanation || source.beginnerExplanation || message),
+      whyItMatters: redactSensitiveText(source.whyItMatters || whyItMattersFor(category, classification)),
+      suggestion,
+      suggestedCorrection: redactSensitiveText(source.suggestedCorrection || suggestion),
+      confidence,
+      classification,
+      classificationLabel:
+        source.classificationLabel || classificationLabel(classification),
+      reviewStatus,
+      confirmed: reviewStatus === "confirmed",
+      reviewLabel: reviewLabelFor(reviewStatus),
+      detectionMethod:
+        source.detectionMethod || base.detectionMethod || "Rule-based check over GitHub data and fetched text",
+    });
+  }
+
+  function findingDedupeKey(finding) {
+    if (!finding) return "";
+    return [
+      finding.path || finding.filePath || "",
+      finding.rule || finding.title || "",
+      finding.line === null || finding.line === undefined ? "" : finding.line,
+      finding.column === null || finding.column === undefined ? "" : finding.column,
+      String(finding.message || finding.detail || "").slice(0, 120),
+    ].join("|");
+  }
+
+  function dedupeFindings(findings) {
+    const seen = new Set();
+    const output = [];
+    (Array.isArray(findings) ? findings : []).forEach((finding) => {
+      const key = findingDedupeKey(finding);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      output.push(finding);
+    });
+    return output;
+  }
+
+  function countBySeverityLevels(findings) {
+    const counts = {
+      Critical: 0,
+      High: 0,
+      Medium: 0,
+      Low: 0,
+      Informational: 0,
+      total: 0,
+    };
+    (Array.isArray(findings) ? findings : []).forEach((finding) => {
+      const level = normalizeSeverity(finding && finding.severity);
+      counts[level] = (counts[level] || 0) + 1;
+      counts.total += 1;
+    });
+    return counts;
   }
 
   window.RepoCodeUtils = Object.freeze({
@@ -678,6 +1003,22 @@
     LANGUAGE_LABELS,
     CLASSIFICATIONS,
     CLASSIFICATION_ORDER,
+    SEVERITY_LEVELS,
+    SEVERITY_RANK,
+    REVIEW_LABELS,
+    normalizeSeverity,
+    legacySeverityFor,
+    severityKeyFor,
+    severityRankFor,
+    normalizeReviewStatus,
+    reviewLabelFor,
+    whyItMattersFor,
+    redactSensitiveText,
+    redactDeep,
+    normalizeFinding,
+    findingDedupeKey,
+    dedupeFindings,
+    countBySeverityLevels,
     getBasename,
     getDirname,
     getExtension,
