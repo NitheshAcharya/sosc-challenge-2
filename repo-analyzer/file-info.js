@@ -8,13 +8,35 @@
 */
 
 (function () {
-  const MAX_TREE_NODES = 500;
-  const MAX_CHILDREN_PER_DIR = 120;
+  function scanConfig(overrides) {
+    if (window.RepoConfig && typeof window.RepoConfig.resolve === "function") {
+      try {
+        return window.RepoConfig.resolve(overrides || {});
+      } catch (error) {
+        // Fall through to bounded defaults below.
+      }
+    }
+    return Object.assign({
+      maxTreeNodes: 2000,
+      maxChildrenPerDir: 250,
+      maxImportantFiles: 12,
+      maxScanFiles: 40,
+      maxConfigFiles: 12,
+      maxScanFileBytes: 120000,
+      maxMarkers: 100,
+      maxRelevantFiles: 5,
+      maxReadmeIntro: 260,
+    }, overrides && typeof overrides === "object" ? overrides : {});
+  }
+
+  const INITIAL_CONFIG = scanConfig();
+  const MAX_TREE_NODES = Number(INITIAL_CONFIG.maxTreeNodes) || 2000;
+  const MAX_CHILDREN_PER_DIR = Number(INITIAL_CONFIG.maxChildrenPerDir) || 250;
   const MAX_IMPORTANT_FILES = 12;
-  const MAX_SCAN_FILES = 8;
-  const MAX_CONFIG_FILES = 4;
-  const MAX_SCAN_FILE_BYTES = 80000;
-  const MAX_MARKERS = 25;
+  const MAX_SCAN_FILES = Number(INITIAL_CONFIG.maxScanFiles) || 40;
+  const MAX_CONFIG_FILES = Number(INITIAL_CONFIG.maxConfigFiles) || 12;
+  const MAX_SCAN_FILE_BYTES = Number(INITIAL_CONFIG.maxScanFileBytes) || 120000;
+  const MAX_MARKERS = Number(INITIAL_CONFIG.maxMarkers) || 100;
   const MAX_RELEVANT_FILES = 5;
   const MAX_README_INTRO = 260;
 
@@ -307,14 +329,20 @@
         return;
       }
 
+      const depth = entry.path.split("/").length;
+      // Nested READMEs (for example one per package in a monorepo) should not
+      // push root docs, manifests and entry-point code out of the short list.
+      const rank =
+        info.label === "README" && depth > 1 ? Math.min(info.rank, 44) : info.rank;
+
       items.push({
         path: entry.path,
         label: info.label,
         purpose: info.purpose,
         category: info.category,
-        rank: info.rank,
+        rank,
         size: entry.size,
-        depth: entry.path.split("/").length,
+        depth,
       });
     });
 
@@ -365,7 +393,11 @@
   }
 
   /* Build a nested, capped tree for the explorer. */
-  function buildTreeStructure(entries) {
+  function buildTreeStructure(entries, options) {
+    const opts = options || {};
+    const cfg = scanConfig(opts.config);
+    const maxNodes = Math.max(1, Number(opts.maxNodes) || Number(cfg.maxTreeNodes) || MAX_TREE_NODES);
+    const maxChildren = Math.max(1, Number(opts.maxChildrenPerDir) || Number(cfg.maxChildrenPerDir) || MAX_CHILDREN_PER_DIR);
     const root = {
       name: "",
       path: "",
@@ -406,7 +438,7 @@
     });
 
     function addChild(parent, node) {
-      if (shownNodes >= MAX_TREE_NODES || parent.children.length >= MAX_CHILDREN_PER_DIR) {
+      if (shownNodes >= maxNodes || parent.children.length >= maxChildren) {
         limited = true;
         return null;
       }
@@ -511,6 +543,8 @@
       shownNodes,
       limited,
       entryCount: cleanEntries.length,
+      maxNodes,
+      maxChildrenPerDir: maxChildren,
     };
   }
 
@@ -618,9 +652,12 @@
     }));
   }
 
-  /* Choose a small, diverse set of source files for TODO/FIXME scanning. */
-  function selectScanFiles(entries, limit) {
-    const maxFiles = limit || MAX_SCAN_FILES;
+  /* Choose a diverse, bounded set of source files for TODO/FIXME scanning. */
+  function selectScanFiles(entries, limit, options) {
+    const opts = options || {};
+    const cfg = scanConfig(opts.config);
+    const maxFiles = Math.max(1, Number(limit) || Number(cfg.maxScanFiles) || MAX_SCAN_FILES);
+    const maxBytes = Math.max(256, Number(opts.maxScanFileBytes) || Number(cfg.maxScanFileBytes) || MAX_SCAN_FILE_BYTES);
     const candidates = [];
     const skipped = [];
     let totalSourceFiles = 0;
@@ -641,18 +678,23 @@
         return;
       }
 
-      if (/\.min\.(js|css)$/.test(basename) || /-min\.(js|css)$/.test(basename)) {
+      if (
+        /\.min\.(js|css)$/.test(basename) ||
+        /-min\.(js|css)$/.test(basename) ||
+        /\.(bundle|chunk)\.(js|css)$/.test(basename) ||
+        /\.generated\.[a-z0-9]+$/.test(basename)
+      ) {
         return;
       }
 
-      if (ext === "html" && entry.size !== null && entry.size > 250000) {
+      if (ext === "html" && entry.size !== null && entry.size > Math.max(maxBytes, 250000)) {
         skipped.push(entry.path);
         return;
       }
 
       totalSourceFiles += 1;
 
-      if (entry.size !== null && entry.size > MAX_SCAN_FILE_BYTES) {
+      if (entry.size !== null && entry.size > maxBytes) {
         skipped.push(entry.path);
         return;
       }
@@ -710,8 +752,10 @@
     };
   }
 
-  function selectConfigFiles(entries, limit) {
-    const maxFiles = limit || MAX_CONFIG_FILES;
+  function selectConfigFiles(entries, limit, options) {
+    const opts = options || {};
+    const cfg = scanConfig(opts.config);
+    const maxFiles = Math.max(0, Number(limit) || Number(cfg.maxConfigFiles) || MAX_CONFIG_FILES);
     const preferred = [
       "package.json",
       "pyproject.toml",
@@ -727,20 +771,40 @@
       "build.gradle",
       "build.gradle.kts",
     ];
+    const manifestNames = new Set(preferred.concat([
+      "package.swift",
+      "environment.yml",
+      "environment.yaml",
+      "tox.ini",
+      "pytest.ini",
+    ]));
     const blobs = (entries || []).filter(
       (entry) => entry && entry.type === "file" && entry.path && !isExcludedPath(entry.path)
     );
     const root = new Map();
-    const others = [];
+    const nested = [];
 
     blobs.forEach((entry) => {
       const basename = getBasename(entry.path).toLowerCase();
       const dir = getDirname(entry.path);
+      const isManifest =
+        manifestNames.has(basename) ||
+        /^requirements.*\.txt$/.test(basename) ||
+        /^dockerfile(\.[a-z0-9]+)?$/.test(basename) ||
+        /^(docker-)?compose\.ya?ml$/.test(basename);
+
+      if (!isManifest) {
+        return;
+      }
 
       if (!dir && preferred.includes(basename)) {
         root.set(basename, entry.path);
-      } else if (/^requirements.*\.txt$/.test(basename) && dir.split("/").length <= 1) {
-        others.push(entry.path);
+      } else if (preferred.includes(basename) || /^requirements.*\.txt$/.test(basename) || manifestNames.has(basename)) {
+        nested.push({
+          path: entry.path,
+          depth: entry.path.split("/").length,
+          priority: preferred.includes(basename) ? 0 : 1,
+        });
       }
     });
 
@@ -752,9 +816,13 @@
       }
     });
 
-    others.sort().forEach((path) => {
-      if (selected.length < maxFiles && !selected.includes(path)) {
-        selected.push(path);
+    nested.sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      if (a.depth !== b.depth) return a.depth - b.depth;
+      return a.path.localeCompare(b.path);
+    }).forEach((item) => {
+      if (selected.length < maxFiles && !selected.includes(item.path)) {
+        selected.push(item.path);
       }
     });
 
@@ -802,9 +870,12 @@
     return matches;
   }
 
-  function computeScanCandidates(entries) {
-    const info = selectScanFiles(entries || []);
-    const configPaths = selectConfigFiles(entries || []).filter(
+  function computeScanCandidates(entries, options) {
+    const opts = options || {};
+    const cfg = scanConfig(opts.config);
+    const info = selectScanFiles(entries || [], null, opts);
+    const configLimit = Number(cfg.maxConfigFiles) || MAX_CONFIG_FILES;
+    const configPaths = selectConfigFiles(entries || [], null, opts).filter(
       (path) => !info.paths.includes(path)
     );
 
@@ -815,6 +886,8 @@
       skippedCount: info.skippedCount,
       limitReached: info.limitReached,
       limit: info.limit,
+      configLimit,
+      maxScanFileBytes: Number(cfg.maxScanFileBytes) || MAX_SCAN_FILE_BYTES,
     };
   }
 

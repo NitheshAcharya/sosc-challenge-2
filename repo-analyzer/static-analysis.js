@@ -1,7 +1,7 @@
 "use strict";
 
 /*
-  OpenSource Buddy — Repository Analyzer: static analysis orchestrator
+  OpenSource Buddy â€” Repository Analyzer: static analysis orchestrator
   --------------------------------------------------------------------
   Runs the language-specific analyzers over fetched source files. Each file
   is isolated in a try/catch so one unexpected input cannot break the whole
@@ -12,6 +12,111 @@
 (function () {
   const utils = window.RepoCodeUtils;
 
+  function limitsFor(config) {
+    if (config && typeof config === "object") {
+      if (config.MAX_FILES && config.MAX_TOTAL_CHARS) {
+        return {
+          MAX_FILES: Number(config.MAX_FILES) || utils.LIMITS.MAX_FILES,
+          MAX_FILE_BYTES: Number(config.MAX_FILE_BYTES) || utils.LIMITS.MAX_FILE_BYTES,
+          MAX_FILE_CHARS: Number(config.MAX_FILE_CHARS || config.MAX_FILE_BYTES) || utils.LIMITS.MAX_FILE_CHARS,
+          MAX_TOTAL_CHARS: Number(config.MAX_TOTAL_CHARS) || utils.LIMITS.MAX_TOTAL_CHARS,
+          MAX_FINDINGS: Number(config.MAX_FINDINGS) || utils.LIMITS.MAX_FINDINGS,
+          MAX_FINDINGS_PER_RULE: Number(config.MAX_FINDINGS_PER_RULE) || utils.LIMITS.MAX_FINDINGS_PER_RULE,
+        };
+      }
+      if (window.RepoConfig && typeof window.RepoConfig.codeLimits === "function") {
+        return window.RepoConfig.codeLimits(config);
+      }
+      return {
+        MAX_FILES: Number(config.maxFiles) || utils.LIMITS.MAX_FILES,
+        MAX_FILE_BYTES: Number(config.maxFileBytes) || utils.LIMITS.MAX_FILE_BYTES,
+        MAX_FILE_CHARS: Number(config.maxFileBytes) || utils.LIMITS.MAX_FILE_CHARS,
+        MAX_TOTAL_CHARS: Number(config.maxTotalChars) || utils.LIMITS.MAX_TOTAL_CHARS,
+        MAX_FINDINGS: Number(config.maxFindings) || utils.LIMITS.MAX_FINDINGS,
+        MAX_FINDINGS_PER_RULE: Number(config.maxFindingsPerRule) || utils.LIMITS.MAX_FINDINGS_PER_RULE,
+      };
+    }
+    return utils.LIMITS;
+  }
+
+  const SKIP_REASON_LABELS = Object.freeze({
+    excluded: "in excluded/vendor/build folders",
+    minified: "minified or generated",
+    binary: "binary file type",
+    oversize: "over the per-file size limit",
+    empty: "empty file",
+    unsupported: "unsupported language",
+    nonSource: "non-source file",
+    fileLimit: "over the file-count limit",
+    charLimit: "over the total character limit",
+    unavailable: "file unavailable",
+    unverified: "not verified in the repository tree",
+  });
+
+  function countOf(value) {
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0 ? number : 0;
+  }
+
+  function emptyScanSummary(limits) {
+    return {
+      available: false,
+      discovered: 0,
+      supported: 0,
+      selected: 0,
+      analyzed: 0,
+      skipped: 0,
+      failed: 0,
+      coveragePercent: 0,
+      discoveredCoveragePercent: 0,
+      selectionSkipped: {
+        excluded: 0,
+        minified: 0,
+        binary: 0,
+        oversize: 0,
+        empty: 0,
+        unsupported: 0,
+        nonSource: 0,
+        fileLimit: 0,
+        charLimit: 0,
+      },
+      selectionSkippedTotal: 0,
+      analysisSkipped: {
+        binary: 0,
+        oversize: 0,
+        unsupported: 0,
+        unavailable: 0,
+        unverified: 0,
+        charLimit: 0,
+      },
+      analysisSkippedTotal: 0,
+      failures: {
+        total: 0,
+        rateLimited: 0,
+        unavailable: 0,
+        other: 0,
+      },
+      reasons: [],
+      failureReasons: [],
+      failedSamples: [],
+      limits: {
+        maxFiles: limits.MAX_FILES,
+        maxFileBytes: limits.MAX_FILE_BYTES,
+        maxTotalChars: limits.MAX_TOTAL_CHARS,
+        maxFindings: limits.MAX_FINDINGS,
+        maxFindingsPerRule: limits.MAX_FINDINGS_PER_RULE,
+      },
+      tree: {
+        truncated: false,
+        requests: 0,
+        errors: 0,
+        rateLimited: false,
+        entryLimitReached: false,
+        mode: "",
+        entries: 0,
+      },
+    };
+  }
   const TOOL_INFO = Object.freeze({
     python: {
       builtIn: "Built-in Python syntax, indentation, import and pattern checks",
@@ -141,7 +246,7 @@
 
   function analyzeSources(input) {
     const opts = input || {};
-    const limits = utils.LIMITS;
+    const limits = limitsFor(opts.config || opts.codeLimits || opts.limits);
     const rawFiles = Array.isArray(opts.files) ? opts.files : [];
     const info = opts.info || {};
     const fileSet = opts.fileSet instanceof Set
@@ -150,17 +255,62 @@
       ? new Set(opts.fileSet)
       : null;
     const analyzers = window.RepoStaticAnalyzers || {};
+    const selectionCounts = info.skipCounts && typeof info.skipCounts === "object"
+      ? info.skipCounts
+      : {};
+
+    const selectionSkipped = {
+      excluded: countOf(info.skippedExcludedCount) || countOf(selectionCounts.excluded),
+      minified: countOf(info.skippedMinifiedCount) || countOf(selectionCounts.minified),
+      binary: countOf(info.skippedBinaryCount) || countOf(selectionCounts.binary),
+      oversize: countOf(info.skippedOversizeCount) || countOf(selectionCounts.oversize),
+      empty: countOf(info.skippedEmptyCount) || countOf(selectionCounts.empty),
+      unsupported:
+        countOf(info.skippedUnsupportedLanguageCount) || countOf(selectionCounts.unsupported),
+      nonSource: countOf(info.skippedNonSourceCount) || countOf(selectionCounts.nonSource),
+      fileLimit: countOf(info.skippedFileLimitCount) || countOf(selectionCounts.fileLimit),
+      charLimit: countOf(info.skippedCharLimitCount) || countOf(selectionCounts.charLimit),
+    };
+
+    const analysisSkipped = {
+      binary: 0,
+      oversize: 0,
+      unsupported: 0,
+      unavailable: 0,
+      unverified: 0,
+      charLimit: 0,
+    };
+    const sampleLimit = Math.max(1, Number(info.skipSampleLimit) || 25);
+    const analysisSamples = {
+      binary: [],
+      oversize: [],
+      unsupported: [],
+      unavailable: [],
+      unverified: [],
+      charLimit: [],
+    };
+
+    function noteAnalysisSkip(reason, path) {
+      analysisSkipped[reason] += 1;
+      if (analysisSamples[reason] && analysisSamples[reason].length < sampleLimit) {
+        analysisSamples[reason].push(path);
+      }
+    }
 
     const skipped = {
-      binary: 0,
-      oversize: Number(info.skippedOversizeCount) || 0,
-      minified: Number(info.skippedMinifiedCount) || 0,
-      excluded: Number(info.skippedExcludedCount) || 0,
-      unsupported: 0,
-      totalLimit: Number(info.skippedTotalLimitCount) || 0,
-      failedFetch: Number(info.failedFetchCount) || 0,
-      rateLimited: Number(info.rateLimitedCount) || 0,
-      unavailable: Number(info.unavailableCount) || 0,
+      excluded: selectionSkipped.excluded,
+      minified: selectionSkipped.minified,
+      binary: selectionSkipped.binary,
+      oversize: selectionSkipped.oversize,
+      empty: selectionSkipped.empty,
+      unsupported: selectionSkipped.unsupported,
+      nonSource: selectionSkipped.nonSource,
+      fileLimit: selectionSkipped.fileLimit,
+      charLimit: selectionSkipped.charLimit,
+      totalLimit: 0,
+      failedFetch: countOf(info.failedFetchCount),
+      rateLimited: countOf(info.rateLimitedCount),
+      unavailable: countOf(info.unavailableCount),
       unverified: 0,
     };
 
@@ -170,7 +320,7 @@
     const languageCounts = {};
     let analyzerErrors = 0;
     let totalChars = 0;
-    let totalLimitSkipped = 0;
+    let analysisCharLimitSkipped = 0;
     let budgetExhausted = false;
 
     for (let index = 0; index < rawFiles.length; index += 1) {
@@ -181,46 +331,54 @@
 
       const language = utils.languageForPath(path);
       if (!language) {
+        noteAnalysisSkip("unsupported", path);
         skipped.unsupported += 1;
         continue;
       }
 
       // Findings must point at real files from the repository tree.
       if (opts.verifyPaths !== false && fileSet && fileSet.size > 0 && !fileSet.has(path)) {
+        noteAnalysisSkip("unverified", path);
         skipped.unverified += 1;
         continue;
       }
 
       if (typeof file.text !== "string") {
+        noteAnalysisSkip("unavailable", path);
         skipped.unavailable += 1;
         continue;
       }
 
       if (budgetExhausted) {
-        totalLimitSkipped += 1;
+        noteAnalysisSkip("charLimit", path);
+        analysisCharLimitSkipped += 1;
         continue;
       }
 
       const analyzer = analyzers[language];
       if (typeof analyzer !== "function") {
+        noteAnalysisSkip("unsupported", path);
         skipped.unsupported += 1;
         continue;
       }
 
       const rawText = file.text;
       if (rawText.length > limits.MAX_FILE_CHARS) {
+        noteAnalysisSkip("oversize", path);
         skipped.oversize += 1;
         continue;
       }
 
       if (utils.isProbablyBinary(rawText)) {
+        noteAnalysisSkip("binary", path);
         skipped.binary += 1;
         continue;
       }
 
       if (totalChars + rawText.length > limits.MAX_TOTAL_CHARS) {
         budgetExhausted = true;
-        totalLimitSkipped += 1;
+        noteAnalysisSkip("charLimit", path);
+        analysisCharLimitSkipped += 1;
         continue;
       }
 
@@ -264,7 +422,8 @@
       });
     }
 
-    skipped.totalLimit += totalLimitSkipped;
+    skipped.charLimit += analysisCharLimitSkipped;
+    skipped.totalLimit = skipped.fileLimit + skipped.charLimit;
 
     /* Sort and apply per-rule + total caps. */
     const sorted = utils.sortFindings(rawFindings);
@@ -376,6 +535,164 @@
       }));
 
     const treeAvailable = info.treeAvailable !== false;
+    const failedFetch = countOf(info.failedFetchCount);
+    const filesSelected = countOf(info.selectedCount) || rawFiles.length + failedFetch;
+    const selectionTotal =
+      selectionSkipped.excluded +
+      selectionSkipped.minified +
+      selectionSkipped.binary +
+      selectionSkipped.oversize +
+      selectionSkipped.empty +
+      selectionSkipped.unsupported +
+      selectionSkipped.nonSource +
+      selectionSkipped.fileLimit +
+      selectionSkipped.charLimit;
+    const analysisTotal =
+      analysisSkipped.binary +
+      analysisSkipped.oversize +
+      analysisSkipped.unsupported +
+      analysisSkipped.unavailable +
+      analysisSkipped.unverified +
+      analysisSkipped.charLimit;
+    const discoveredFromInfo = countOf(info.discoveredCount);
+    const discovered = discoveredFromInfo > 0
+      ? discoveredFromInfo
+      : filesSelected + selectionTotal;
+    const totalSourceFiles = countOf(info.totalSourceFiles);
+    const supported = totalSourceFiles > 0
+      ? totalSourceFiles
+      : Math.max(0, filesSelected + selectionSkipped.excluded + selectionSkipped.oversize + selectionSkipped.minified + selectionSkipped.binary + selectionSkipped.fileLimit + selectionSkipped.charLimit);
+    const analyzedCount = analyzedFiles.length;
+    const coveragePercent = supported > 0
+      ? Math.round((analyzedCount / supported) * 1000) / 10
+      : 0;
+    const discoveredCoveragePercent = discovered > 0
+      ? Math.round((analyzedCount / discovered) * 1000) / 10
+      : 0;
+    const rateLimitedFailures = Math.min(failedFetch, skipped.rateLimited);
+    const unavailableFailures = Math.min(failedFetch - rateLimitedFailures, countOf(info.unavailableCount));
+    const otherFailures = Math.max(0, failedFetch - rateLimitedFailures - unavailableFailures);
+
+    const selectionLabels = {
+      excluded: "in excluded/vendor/build folders",
+      minified: "minified or generated",
+      binary: "binary file type",
+      oversize: "over the per-file size limit",
+      empty: "empty file",
+      unsupported: "unsupported language",
+      nonSource: "non-source file",
+      fileLimit: "over the file-count limit",
+      charLimit: "over the total character limit",
+    };
+    const analysisLabels = {
+      binary: "binary content detected",
+      oversize: "over the per-file character limit",
+      unsupported: "unsupported during analysis",
+      unavailable: "missing downloaded text",
+      unverified: "not verified in the repository tree",
+      charLimit: "over the total character limit",
+    };
+    const infoSkipSamples = info.skipSamples && typeof info.skipSamples === "object"
+      ? info.skipSamples
+      : {};
+    const reasons = [];
+
+    Object.keys(selectionLabels).forEach((key) => {
+      const count = selectionSkipped[key];
+      if (count > 0) {
+        reasons.push({
+          source: "selection",
+          key,
+          label: selectionLabels[key],
+          count,
+          samples: Array.isArray(infoSkipSamples[key]) ? infoSkipSamples[key].slice(0, sampleLimit) : [],
+        });
+      }
+    });
+    Object.keys(analysisLabels).forEach((key) => {
+      const count = analysisSkipped[key];
+      if (count > 0) {
+        reasons.push({
+          source: "analysis",
+          key,
+          label: analysisLabels[key],
+          count,
+          samples: analysisSamples[key].slice(0, sampleLimit),
+        });
+      }
+    });
+
+    const failureReasons = [];
+    if (rateLimitedFailures > 0) {
+      failureReasons.push({
+        key: "rate-limited",
+        label: "rate-limited or access-restricted",
+        count: rateLimitedFailures,
+      });
+    }
+    if (unavailableFailures > 0) {
+      failureReasons.push({
+        key: "unavailable",
+        label: "not found or unavailable",
+        count: unavailableFailures,
+      });
+    }
+    if (otherFailures > 0) {
+      failureReasons.push({
+        key: "other",
+        label: "other download errors",
+        count: otherFailures,
+      });
+    }
+
+    const failedSamples = Array.isArray(info.failedSamples)
+      ? info.failedSamples.filter((item) => item && typeof item === "object").slice(0, 100)
+      : [];
+    const failureSampleLimit = Math.max(
+      1,
+      Number(info.failedFileSampleLimit) || 100
+    );
+    const treeMeta = info.tree && typeof info.tree === "object" ? info.tree : {};
+    const scanSummary = {
+      available: treeAvailable,
+      discovered,
+      supported,
+      selected: filesSelected,
+      analyzed: analyzedCount,
+      skipped: selectionTotal + analysisTotal,
+      failed: failedFetch,
+      coveragePercent,
+      discoveredCoveragePercent,
+      selectionSkipped: Object.assign({}, selectionSkipped),
+      selectionSkippedTotal: selectionTotal,
+      analysisSkipped: Object.assign({}, analysisSkipped),
+      analysisSkippedTotal: analysisTotal,
+      failures: {
+        total: failedFetch,
+        rateLimited: countOf(skipped.rateLimited),
+        unavailable: countOf(info.unavailableCount),
+        other: otherFailures,
+      },
+      reasons,
+      failureReasons,
+      failedSamples: failedSamples.slice(0, failureSampleLimit),
+      limits: {
+        maxFiles: limits.MAX_FILES,
+        maxFileBytes: limits.MAX_FILE_BYTES,
+        maxTotalChars: limits.MAX_TOTAL_CHARS,
+        maxFindings: limits.MAX_FINDINGS,
+        maxFindingsPerRule: limits.MAX_FINDINGS_PER_RULE,
+      },
+      tree: {
+        truncated: Boolean(info.treeTruncated),
+        requests: countOf(treeMeta.requests),
+        errors: countOf(treeMeta.errors),
+        rateLimited: Boolean(treeMeta.rateLimited),
+        entryLimitReached: Boolean(treeMeta.entryLimitReached),
+        mode: typeof treeMeta.mode === "string" ? treeMeta.mode : "",
+        entries: countOf(treeMeta.entries),
+      },
+    };
 
     return {
       available: treeAvailable,
@@ -393,19 +710,23 @@
       scannedFiles,
       languages,
       languageCounts,
-      filesSelected: Number(info.selectedCount) || rawFiles.length,
+      filesSelected: filesSelected,
       filesAnalyzed: analyzedFiles.length,
-      totalSourceFiles: Number(info.totalSourceFiles) || 0,
+      totalSourceFiles: supported,
+      discoveredCount: discovered,
       fileLimit: limits.MAX_FILES,
+      fileBytesLimit: limits.MAX_FILE_BYTES,
       totalChars,
       charsLimit: limits.MAX_TOTAL_CHARS,
-      limitReached: Boolean(info.limitReached) || totalLimitSkipped > 0,
+      limitReached: Boolean(info.limitReached) || analysisCharLimitSkipped > 0,
       rateLimited: skipped.rateLimited > 0,
       analyzerErrors,
       collectionFailed: Boolean(info.collectionFailed),
       truncated,
       totalBeforeCaps: sorted.length,
       skipped,
+      skipCounts: selectionSkipped,
+      scanSummary,
     };
   }
 

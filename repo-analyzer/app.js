@@ -74,6 +74,16 @@
       coverageTools: byId("ra-coverage-tools"),
       coverageLanguages: byId("ra-coverage-languages"),
       coverageLimits: byId("ra-coverage-limits"),
+      scanDiscovered: byId("ra-scan-discovered"),
+      scanSupported: byId("ra-scan-supported"),
+      scanSelected: byId("ra-scan-selected"),
+      scanAnalyzed: byId("ra-scan-analyzed"),
+      scanSkipped: byId("ra-scan-skipped"),
+      scanFailed: byId("ra-scan-failed"),
+      scanCoverage: byId("ra-scan-coverage"),
+      scanCoverageNote: byId("ra-scan-coverage-note"),
+      scanReasons: byId("ra-scan-reasons"),
+      scanFailures: byId("ra-scan-failures"),
 
       treeMeta: byId("ra-tree-meta"),
       tree: byId("ra-tree"),
@@ -448,6 +458,9 @@
 
     window.RepoRender.renderHeader(report, el);
     window.RepoRender.renderOverview(report, el);
+    if (typeof window.RepoRender.renderScanSummary === "function") {
+      window.RepoRender.renderScanSummary(report, el);
+    }
     if (typeof window.RepoRender.renderCoverage === "function") {
       window.RepoRender.renderCoverage(report, el);
     }

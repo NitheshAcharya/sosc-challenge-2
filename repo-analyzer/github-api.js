@@ -33,6 +33,57 @@
   const REPO_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
   const NUMBER_PATTERN = /^[1-9][0-9]{0,9}$/;
 
+  const FALLBACK_CONFIG = Object.freeze({
+    fetchConcurrency: 4,
+    fetchBatchSize: 16,
+    maxTreeRequests: 24,
+    maxTreeEntries: 100000,
+    maxIssuePages: 5,
+    maxLabelPages: 3,
+    issuePerPage: 50,
+    retryRawFetch: 1,
+  });
+
+  /* Read scan limits from the shared configuration when it is available. */
+  function resolveConfig(overrides) {
+    if (window.RepoConfig && typeof window.RepoConfig.resolve === "function") {
+      try {
+        return window.RepoConfig.resolve(overrides || {});
+      } catch (error) {
+        // Fall through to the local bounded defaults.
+      }
+    }
+    return Object.assign({}, FALLBACK_CONFIG, overrides && typeof overrides === "object" ? overrides : {});
+  }
+
+  function createAbortError() {
+    const error = new Error("Aborted");
+    error.name = "AbortError";
+    return error;
+  }
+
+  function waitForRetry(ms, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal && signal.aborted) {
+        reject(createAbortError());
+        return;
+      }
+      const timer = setTimeout(() => {
+        if (signal && typeof signal.removeEventListener === "function") {
+          signal.removeEventListener("abort", onAbort);
+        }
+        resolve();
+      }, ms);
+      function onAbort() {
+        clearTimeout(timer);
+        reject(createAbortError());
+      }
+      if (signal && typeof signal.addEventListener === "function") {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+    });
+  }
+
   /* In-memory snapshot of GitHub's rate-limit headers (core resource). */
   const rate = {
     observed: false,
@@ -585,43 +636,189 @@
     };
   }
 
-  async function fetchTree(parsed, branch, signal) {
-    const ref = encodeURIComponent(branch || "HEAD");
-    const result = await apiRequest(
-      `${parsed.apiBase}/git/trees/${ref}?recursive=1`,
-      { signal, context: "file tree" }
-    );
-    const data = result.data;
+  function normalizeTreeItem(item, prefix) {
+    if (
+      !item ||
+      typeof item.path !== "string" ||
+      (item.type !== "blob" && item.type !== "tree")
+    ) {
+      return null;
+    }
 
+    const rawPath = item.path.replace(/^\/+|\/+$/g, "");
+    if (!rawPath) {
+      return null;
+    }
+
+    const fullPath = prefix ? `${prefix}/${rawPath}` : rawPath;
+
+    return {
+      path: fullPath,
+      type: item.type === "tree" ? "tree" : "file",
+      size: item.type === "blob" && Number.isFinite(Number(item.size)) ? Number(item.size) : null,
+      sha: typeof item.sha === "string" ? item.sha : "",
+    };
+  }
+
+  function validateTreeData(data) {
     if (!data || typeof data !== "object" || !Array.isArray(data.tree)) {
       throw createUserError(
         "GitHub sent file tree data in an unexpected format. Please try again.",
         "format"
       );
     }
+  }
+
+  /*
+    Discover repository files with GitHub's recursive Git Trees endpoint.
+    GitHub does not paginate the tree endpoint, but it can mark a large
+    recursive response as truncated. In that case walk the tree one directory
+    at a time (bounded by maxTreeRequests / maxTreeEntries) so nested folders
+    are still discovered and partial coverage is reported honestly.
+  */
+  async function fetchTree(parsed, branch, signal, options) {
+    const opts = options || {};
+    const overrides = Object.assign({}, opts.config || {});
+    if (opts.maxTreeRequests !== undefined) overrides.maxTreeRequests = opts.maxTreeRequests;
+    if (opts.maxTreeEntries !== undefined) overrides.maxTreeEntries = opts.maxTreeEntries;
+    const config = resolveConfig(overrides);
+    const maxTreeRequests = Math.max(1, Number(config.maxTreeRequests) || FALLBACK_CONFIG.maxTreeRequests);
+    const maxTreeEntries = Math.max(100, Number(config.maxTreeEntries) || FALLBACK_CONFIG.maxTreeEntries);
+    const ref = encodeURIComponent(branch || "HEAD");
+
+    const result = await apiRequest(
+      `${parsed.apiBase}/git/trees/${ref}?recursive=1`,
+      { signal, context: "file tree" }
+    );
+    const data = result.data;
+    validateTreeData(data);
 
     const entries = [];
+    const seen = new Map();
+    let entryLimitReached = false;
+
+    function addEntry(entry) {
+      if (!entry) return false;
+      const key = `${entry.type}:${entry.path}`;
+      if (seen.has(key)) return false;
+      if (entries.length >= maxTreeEntries) {
+        entryLimitReached = true;
+        return false;
+      }
+      seen.set(key, entry);
+      entries.push(entry);
+      return true;
+    }
 
     data.tree.forEach((item) => {
-      if (
-        !item ||
-        typeof item.path !== "string" ||
-        (item.type !== "blob" && item.type !== "tree")
-      ) {
-        return;
+      if (entryLimitReached) return;
+      addEntry(normalizeTreeItem(item, ""));
+    });
+
+    const recursiveTruncated = data.truncated === true;
+    let treeRequests = 1;
+    let treeErrors = 0;
+    let treeRateLimited = false;
+    let treeMode = "recursive";
+
+    if (!recursiveTruncated || entryLimitReached) {
+      return {
+        entries,
+        truncated: recursiveTruncated || entryLimitReached,
+        treeRequests,
+        treeMode,
+        treeErrors,
+        treeRateLimited,
+        entryLimitReached,
+      };
+    }
+
+    // Directory-by-directory fallback for truncated recursive trees.
+    treeMode = "recursive+directory-walk";
+    let complete = false;
+    let rootFailed = false;
+
+    if (treeRequests < maxTreeRequests && !entryLimitReached) {
+      const queue = [{ sha: branch || "HEAD", path: "" }];
+      const queuedShas = new Set([String(branch || "HEAD")]);
+      let queueIndex = 0;
+      let stopped = false;
+      let rootWalked = false;
+
+      while (queueIndex < queue.length && treeRequests < maxTreeRequests && !stopped && !entryLimitReached) {
+        const current = queue[queueIndex];
+        queueIndex += 1;
+
+        let treeResult;
+        try {
+          treeResult = await apiRequest(
+            `${parsed.apiBase}/git/trees/${encodeURIComponent(current.sha)}`,
+            { signal, context: "file tree" }
+          );
+        } catch (error) {
+          if (error && error.name === "AbortError") {
+            throw error;
+          }
+          treeErrors += 1;
+          if (current.path === "") {
+            rootFailed = true;
+          }
+          if (error && error.kind === "rate-limit") {
+            treeRateLimited = true;
+            stopped = true;
+          }
+          continue;
+        }
+
+        treeRequests += 1;
+        const directoryData = treeResult.data;
+        if (!directoryData || typeof directoryData !== "object" || !Array.isArray(directoryData.tree)) {
+          treeErrors += 1;
+          continue;
+        }
+        if (current.path === "") {
+          rootWalked = true;
+        }
+
+        for (let index = 0; index < directoryData.tree.length; index += 1) {
+          const entry = normalizeTreeItem(directoryData.tree[index], current.path);
+          if (!entry) continue;
+          addEntry(entry);
+          if (entryLimitReached) {
+            stopped = true;
+            break;
+          }
+          if (entry.type === "tree") {
+            const raw = directoryData.tree[index];
+            const sha = raw && typeof raw.sha === "string" ? raw.sha : "";
+            if (sha && !queuedShas.has(sha)) {
+              queuedShas.add(sha);
+              queue.push({ sha, path: entry.path });
+            }
+          }
+        }
       }
 
-      entries.push({
-        path: item.path.replace(/^\/+|\/+$/g, ""),
-        type: item.type === "tree" ? "tree" : "file",
-        size: item.type === "blob" && Number.isFinite(Number(item.size)) ? Number(item.size) : null,
-        sha: typeof item.sha === "string" ? item.sha : "",
-      });
-    });
+      if (
+        rootWalked &&
+        !rootFailed &&
+        !stopped &&
+        !entryLimitReached &&
+        treeErrors === 0 &&
+        queueIndex >= queue.length
+      ) {
+        complete = true;
+      }
+    }
 
     return {
       entries,
-      truncated: data.truncated === true,
+      truncated: !complete,
+      treeRequests,
+      treeMode: complete ? treeMode : "recursive+partial-directory-walk",
+      treeErrors,
+      treeRateLimited,
+      entryLimitReached,
     };
   }
 
@@ -710,13 +907,16 @@
     }
   }
 
-  /* Returns { issues, unavailable, reason, truncated }. Pull requests are filtered out.
-     Follows GitHub's Link rel="next" pagination for a small bounded number of pages. */
+  /* Returns { issues, unavailable, reason, truncated, partial, errorMessage, pagesFetched }.
+     Pull requests are filtered out. Follows GitHub's Link rel="next" pagination
+     for a configurable, bounded number of pages. If a later page fails, earlier
+     pages are kept and the result is marked partial. */
   async function fetchIssues(parsed, options) {
     const opts = options || {};
+    const config = resolveConfig(opts.config || {});
     const params = new URLSearchParams();
     params.set("state", "open");
-    params.set("per_page", String(opts.perPage || 30));
+    params.set("per_page", String(opts.perPage || config.issuePerPage || 30));
     params.set("sort", "updated");
     params.set("direction", "desc");
 
@@ -724,11 +924,17 @@
       params.set("labels", opts.labels);
     }
 
-    const maxPages = Math.max(1, Math.min(5, Number(opts.maxPages) || 2));
+    const configuredPages = opts.labels ? config.maxLabelPages : config.maxIssuePages;
+    const maxPages = Math.max(
+      1,
+      Math.min(20, Number(opts.maxPages) || Number(configuredPages) || 2)
+    );
     const collected = [];
     let url = `${parsed.apiBase}/issues?${params.toString()}`;
     let pagesFetched = 0;
     let truncated = false;
+    let partial = false;
+    let errorMessage = "";
 
     while (url && pagesFetched < maxPages) {
       let result;
@@ -739,8 +945,29 @@
           context: "issues",
         });
       } catch (error) {
-        if (error && error.kind === "issues-disabled") {
-          return { issues: [], unavailable: true, reason: "disabled", pagesFetched, truncated: false };
+        if (error && error.name === "AbortError") {
+          throw error;
+        }
+
+        if (error && error.kind === "issues-disabled" && pagesFetched === 0) {
+          return {
+            issues: [],
+            unavailable: true,
+            reason: "disabled",
+            pagesFetched,
+            truncated: false,
+            partial: false,
+            errorMessage: "",
+          };
+        }
+
+        if (pagesFetched > 0) {
+          partial = true;
+          errorMessage =
+            error && error.userMessage
+              ? error.userMessage
+              : "A later page of issues could not be loaded.";
+          break;
         }
 
         throw error;
@@ -749,6 +976,11 @@
       const data = result.data;
 
       if (!Array.isArray(data)) {
+        if (pagesFetched > 0) {
+          partial = true;
+          errorMessage = "GitHub sent issue data in an unexpected format on a later page.";
+          break;
+        }
         throw createUserError(
           "GitHub sent issue data in an unexpected format. Please try again.",
           "format"
@@ -781,7 +1013,15 @@
       return true;
     });
 
-    return { issues, unavailable: false, reason: "", pagesFetched, truncated };
+    return {
+      issues,
+      unavailable: false,
+      reason: "",
+      pagesFetched,
+      truncated,
+      partial,
+      errorMessage,
+    };
   }
 
   async function fetchIssue(parsed, issueNumber, signal) {
@@ -833,35 +1073,183 @@
     );
   }
 
-  async function fetchRawFile(parsed, branch, filePath, signal) {
-    let response;
+  async function fetchRawFile(parsed, branch, filePath, signal, options) {
+    const opts = options || {};
+    const retries = Math.max(0, Math.min(3, Number.isFinite(Number(opts.retries)) ? Number(opts.retries) : 0));
+    const url = buildRawFileUrl(parsed, branch, filePath);
+    let lastError = null;
 
-    try {
-      response = await fetch(buildRawFileUrl(parsed, branch, filePath), {
-        method: "GET",
-        headers: { Accept: "text/plain" },
-        signal,
-      });
-    } catch (error) {
-      if (error && error.name === "AbortError") {
-        throw error;
+    for (let attempt = 0; attempt <= retries; attempt += 1) {
+      if (signal && signal.aborted) {
+        throw createAbortError();
       }
 
-      throw createUserError(
-        "Could not download the file from GitHub's raw content host.",
-        "network"
-      );
+      let response;
+
+      try {
+        response = await fetch(url, {
+          method: "GET",
+          headers: { Accept: "text/plain" },
+          signal,
+        });
+      } catch (error) {
+        if (error && error.name === "AbortError") {
+          throw error;
+        }
+
+        lastError = createUserError(
+          "Could not download the file from GitHub's raw content host.",
+          "network"
+        );
+
+        if (attempt < retries) {
+          await waitForRetry(120 * (attempt + 1), signal);
+          continue;
+        }
+        throw lastError;
+      }
+
+      if (!response.ok) {
+        let body = "";
+        try {
+          body = await response.text();
+        } catch (error) {
+          body = "";
+        }
+
+        const isRateLimit =
+          response.status === 429 ||
+          response.status === 403 ||
+          /rate limit|abuse/i.test(body || "");
+        const message = `GitHub returned HTTP ${response.status} for this file.`;
+        lastError = createUserError(
+          message,
+          isRateLimit ? "rate-limit" : response.status === 404 ? "not-found" : "http",
+          response.status
+        );
+        lastError.rateLimited = isRateLimit;
+        lastError.path = filePath;
+        lastError.retryAfter = response.headers.get("retry-after") || "";
+
+        const retryable = response.status >= 500 && response.status <= 599;
+        if (retryable && attempt < retries) {
+          await waitForRetry(150 * (attempt + 1), signal);
+          continue;
+        }
+        throw lastError;
+      }
+
+      return response.text();
     }
 
-    if (!response.ok) {
-      throw createUserError(
-        `GitHub returned HTTP ${response.status} for this file.`,
-        "http",
-        response.status
-      );
+    throw lastError || createUserError(
+      "Could not download the file from GitHub's raw content host.",
+      "network"
+    );
+  }
+
+  /*
+    Download a list of raw files in bounded batches with a small concurrency
+    pool and optional per-file retries. Results are handed to onBatch() after
+    each batch and are not retained by this module, keeping browser memory
+    bounded by one batch plus whatever the caller chooses to keep.
+  */
+  async function fetchRawFiles(parsed, branch, requests, options) {
+    const opts = options || {};
+    const config = resolveConfig(opts.config || {});
+    const concurrency = Math.max(
+      1,
+      Math.min(12, Number(opts.concurrency) || Number(config.fetchConcurrency) || 4)
+    );
+    const batchSize = Math.max(
+      1,
+      Math.min(100, Number(opts.batchSize) || Number(config.fetchBatchSize) || 16)
+    );
+    const retries = Number.isFinite(Number(opts.retries))
+      ? Math.max(0, Math.min(3, Number(opts.retries)))
+      : Math.max(0, Math.min(3, Number(config.retryRawFetch) || 0));
+    const list = Array.isArray(requests) ? requests.slice() : [];
+    const onBatch = typeof opts.onBatch === "function" ? opts.onBatch : null;
+    const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
+    const summary = {
+      total: list.length,
+      completed: 0,
+      succeeded: 0,
+      failed: 0,
+      rateLimited: 0,
+      unavailable: 0,
+      batches: 0,
+    };
+
+    for (let start = 0; start < list.length; start += batchSize) {
+      if (opts.signal && opts.signal.aborted) {
+        throw createAbortError();
+      }
+
+      const batch = list.slice(start, start + batchSize);
+      const results = new Array(batch.length);
+      let cursor = 0;
+
+      async function worker() {
+        while (cursor < batch.length) {
+          const index = cursor;
+          cursor += 1;
+          const rawItem = batch[index];
+          const request =
+            rawItem && typeof rawItem === "object" ? rawItem : { path: String(rawItem || "") };
+
+          try {
+            const text = await fetchRawFile(parsed, branch, request.path, opts.signal, { retries });
+            results[index] = { request, path: request.path, ok: true, text };
+            summary.succeeded += 1;
+          } catch (error) {
+            if (error && error.name === "AbortError") {
+              throw error;
+            }
+            const failure = error || createUserError("The file could not be downloaded.", "http");
+            results[index] = { request, path: request.path, ok: false, error: failure };
+            summary.failed += 1;
+            if (
+              failure.kind === "rate-limit" ||
+              failure.rateLimited ||
+              failure.status === 403 ||
+              failure.status === 429
+            ) {
+              summary.rateLimited += 1;
+            }
+            if (failure.status === 404) {
+              summary.unavailable += 1;
+            }
+          }
+
+          summary.completed += 1;
+          if (onProgress) {
+            onProgress({
+              completed: summary.completed,
+              total: summary.total,
+              path: request.path,
+            });
+          }
+        }
+      }
+
+      const workers = [];
+      const workerCount = Math.min(concurrency, batch.length);
+      for (let index = 0; index < workerCount; index += 1) {
+        workers.push(worker());
+      }
+      await Promise.all(workers);
+      summary.batches += 1;
+      if (onBatch) {
+        onBatch(results, {
+          batchIndex: start / batchSize,
+          completed: summary.completed,
+          total: summary.total,
+        });
+      }
     }
 
-    return response.text();
+    return summary;
   }
 
   function filterIssues(issues, filterName) {
@@ -893,6 +1281,7 @@
     fetchIssues,
     fetchIssue,
     fetchRawFile,
+    fetchRawFiles,
     filterIssues,
     normalizeIssue,
     buildRawFileUrl,

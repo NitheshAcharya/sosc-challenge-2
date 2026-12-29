@@ -114,12 +114,16 @@
   function describeSkipped(skipped) {
     const data = skipped || {};
     const parts = [];
-    if (data.excluded > 0) parts.push(`${data.excluded} in excluded folders`);
-    if (data.minified > 0) parts.push(`${data.minified} minified`);
-    if (data.oversize > 0) parts.push(`${data.oversize} over the size limit`);
-    if (data.totalLimit > 0) parts.push(`${data.totalLimit} over the total limit`);
+    if (data.excluded > 0) parts.push(`${data.excluded} in excluded/vendor/build folders`);
+    if (data.minified > 0) parts.push(`${data.minified} minified or generated`);
+    if (data.oversize > 0) parts.push(`${data.oversize} over the per-file size limit`);
+    if (data.empty > 0) parts.push(`${data.empty} empty`);
     if (data.binary > 0) parts.push(`${data.binary} binary`);
-    if (data.unsupported > 0) parts.push(`${data.unsupported} unsupported`);
+    if (data.unsupported > 0) parts.push(`${data.unsupported} unsupported language`);
+    if (data.nonSource > 0) parts.push(`${data.nonSource} non-source file`);
+    if (data.fileLimit > 0) parts.push(`${data.fileLimit} over the file-count limit`);
+    if (data.charLimit > 0) parts.push(`${data.charLimit} over the character limit`);
+    if (data.totalLimit > 0 && !data.fileLimit && !data.charLimit) parts.push(`${data.totalLimit} over the total limit`);
     if (data.unavailable > 0) parts.push(`${data.unavailable} unavailable`);
     if (data.failedFetch > 0) parts.push(`${data.failedFetch} failed to download`);
     if (data.rateLimited > 0) parts.push(`${data.rateLimited} rate-limited`);
@@ -212,9 +216,24 @@
     } else if (analysis.totalSourceFiles === 0) {
       summary = "No supported source files were found. Built-in checks look at .py, .js, .ts, .java, .c, .cpp, .html, .htm, .css, .php, .go and .rb files.";
     } else {
+      const scanSummary = analysis.scanSummary || null;
+      const supportedCount = scanSummary
+        ? scanSummary.supported
+        : analysis.totalSourceFiles;
+      const coveragePercent = scanSummary
+        ? scanSummary.coveragePercent
+        : supportedCount > 0
+        ? Math.round((analysis.filesAnalyzed / supportedCount) * 1000) / 10
+        : 0;
+      const lim = (scanSummary && scanSummary.limits) || {
+        maxFiles: analysis.fileLimit,
+        maxFileBytes: analysis.fileBytesLimit || 200000,
+        maxTotalChars: analysis.charsLimit,
+      };
+
       summary =
-        `Analyzed ${analysis.filesAnalyzed} of ${analysis.totalSourceFiles} supported source file(s)` +
-        ` (limits: ${analysis.fileLimit} files, ${Math.round((analysis.charsLimit || 0) / 1000)}K characters per run). ` +
+        `Analyzed ${analysis.filesAnalyzed} of ${supportedCount} supported source file(s) (${coveragePercent}% coverage)` +
+        ` (limits: ${lim.maxFiles} files, ${Math.round((lim.maxFileBytes || 0) / 1000)} KB/file, ${Math.round((lim.maxTotalChars || 0) / 1000)}K characters per run). ` +
         `Found ${counts.error} error(s), ${counts.warning} warning(s) and ${counts.info} info item(s): ` +
         `${classificationCounts["confirmed-error"]} confirmed error(s), ` +
         `${classificationCounts["potential-bug"]} potential bug(s), ` +
@@ -223,13 +242,20 @@
         `${classificationCounts.documentation} documentation improvement(s). ` +
         "Language coverage is shown in the Overview tab; external compilers and linters were not executed.";
 
+      if (scanSummary) {
+        summary +=
+          ` Repository scan summary: ${scanSummary.discovered} file(s) discovered, ` +
+          `${scanSummary.supported} supported, ${scanSummary.analyzed} analyzed, ` +
+          `${scanSummary.skipped} skipped, ${scanSummary.failed} failed to download.`;
+      }
+
       if (analysis.truncated) {
         summary += ` Showing ${findings.length} of ${analysis.totalBeforeCaps} matched finding(s).`;
       }
 
       const skippedText = describeSkipped(skipped);
       if (skippedText) {
-        summary += ` Skipped source files: ${skippedText}.`;
+        summary += ` Skipped or failed source files: ${skippedText}.`;
       }
 
       if (analysis.languages && analysis.languages.length > 0) {
@@ -250,9 +276,13 @@
       } else if (analysis.collectionFailed) {
         notice = "No source files could be selected and downloaded for static checks, so no code-level findings are available.";
       } else if (analysis.skipped && analysis.skipped.failedFetch > 0) {
+        const failedTotal = analysis.skipped.failedFetch;
         notice =
-          `${analysis.skipped.failedFetch} selected source file(s) could not be read from GitHub's raw content host` +
+          `${failedTotal} selected source file(s) could not be read from GitHub's raw content host` +
           `${analysis.rateLimited ? " (a rate limit or access restriction was reported)" : ""}, so the code-level findings above are partial.`;
+        if (analysis.scanSummary) {
+          notice += ` Analysis coverage is ${analysis.scanSummary.coveragePercent}% of ${analysis.scanSummary.supported} supported source file(s).`;
+        }
       } else if (analysis.rateLimited) {
         notice =
           "Some selected source files were not downloaded because GitHub's raw content host reported a rate limit or access restriction, so these findings are partial.";

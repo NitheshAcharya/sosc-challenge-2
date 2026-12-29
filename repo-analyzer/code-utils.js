@@ -13,13 +13,22 @@
 */
 
 (function () {
+  const DEFAULTS = window.RepoConfig && window.RepoConfig.DEFAULTS
+    ? window.RepoConfig.DEFAULTS
+    : {
+        maxFiles: 120,
+        maxFileBytes: 200000,
+        maxTotalChars: 3000000,
+        maxFindings: 180,
+        maxFindingsPerRule: 30,
+      };
   const LIMITS = Object.freeze({
-    MAX_FILES: 24,
-    MAX_FILE_BYTES: 120000,
-    MAX_FILE_CHARS: 120000,
-    MAX_TOTAL_CHARS: 600000,
-    MAX_FINDINGS: 180,
-    MAX_FINDINGS_PER_RULE: 30,
+    MAX_FILES: DEFAULTS.maxFiles,
+    MAX_FILE_BYTES: DEFAULTS.maxFileBytes,
+    MAX_FILE_CHARS: DEFAULTS.maxFileBytes,
+    MAX_TOTAL_CHARS: DEFAULTS.maxTotalChars,
+    MAX_FINDINGS: DEFAULTS.maxFindings,
+    MAX_FINDINGS_PER_RULE: DEFAULTS.maxFindingsPerRule,
   });
 
   const SOURCE_LANGUAGES = Object.freeze({
@@ -27,7 +36,11 @@
     js: "javascript",
     mjs: "javascript",
     cjs: "javascript",
+    jsx: "javascript",
     ts: "typescript",
+    tsx: "typescript",
+    mts: "typescript",
+    cts: "typescript",
     html: "html",
     htm: "html",
     css: "css",
@@ -135,7 +148,7 @@
      to report unsupported source types without counting docs, configs, images
      or data files as "unsupported code". */
   const UNSUPPORTED_SOURCE_EXTENSIONS = new Set([
-    "rs", "kt", "kts", "jsx", "tsx", "cs", "fs", "vb", "swift", "scala",
+    "rs", "kt", "kts", "cs", "fs", "vb", "swift", "scala",
     "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "scss", "sass", "less",
     "vue", "svelte", "lua", "r", "pl", "pm", "dart", "ex", "exs", "erl", "hrl",
     "clj", "cljs", "cljc", "groovy", "gradle", "m", "mm", "sql", "hs", "zig",
@@ -186,6 +199,34 @@
   function isMinifiedPath(path) {
     const basename = getBasename(path).toLowerCase();
     return /\.min\.(js|css)$/.test(basename) || /-min\.(js|css)$/.test(basename);
+  }
+
+  /* Generated/minified output that should not be treated as hand-written source. */
+  function isGeneratedPath(path) {
+    const basename = getBasename(path).toLowerCase();
+    return (
+      isMinifiedPath(path) ||
+      /\.generated\.[a-z0-9]+$/.test(basename) ||
+      /\.bundle\.(js|css)$/.test(basename) ||
+      /-bundle\.(js|css)$/.test(basename) ||
+      /\.chunk\.(js|css)$/.test(basename)
+    );
+  }
+
+  const BINARY_EXTENSIONS = new Set([
+    "png", "jpg", "jpeg", "gif", "webp", "ico", "bmp", "tif", "tiff", "avif",
+    "woff", "woff2", "ttf", "otf", "eot",
+    "mp3", "wav", "ogg", "flac", "m4a", "aac",
+    "mp4", "webm", "mov", "avi", "mkv",
+    "pdf", "zip", "gz", "tgz", "bz2", "xz", "7z", "rar", "tar",
+    "exe", "dll", "so", "dylib", "bin", "o", "a", "lib", "class", "jar",
+    "pyc", "pyo", "pyd", "wasm", "dat", "db", "sqlite", "sqlite3",
+    "psd", "ai", "sketch", "fig", "unitypackage", "apk", "ipa", "dmg", "iso",
+  ]);
+
+  function isBinaryPath(path) {
+    const ext = getExtension(path);
+    return Boolean(ext) && BINARY_EXTENSIONS.has(ext);
   }
 
   function isTestPath(path) {
@@ -317,6 +358,8 @@
       const classification =
         normalizeClassification(data.classification) || defaultClassification(severity, category);
       const suggestion = data.suggestion || "Review this line and confirm whether the pattern is intentional.";
+      const confidence =
+        data.confidence === "high" || data.confidence === "low" ? data.confidence : "medium";
       const detectionMethod =
         data.detectionMethod ||
         `Built-in ${languageLabel(languageId)} static check (browser-side rule-based parser)`;
@@ -353,8 +396,9 @@
         message: data.message,
         evidence: lineText || (lineNumber ? "(blank line)" : "(no source line available)"),
         context,
+        explanation: data.message || "",
         suggestion,
-        confidence: data.confidence || "medium",
+        confidence,
         detectionMethod,
       });
 
@@ -375,47 +419,101 @@
   }
 
   /*
-    Select source files for static analysis. Only the supported extensions are
-    considered. Small, non-test, shallow files in varied top-level folders are
-    preferred; hard limits are applied before download. Repository-wide
-    extension counts are returned so coverage can report unsupported types.
+    Select source files for static analysis. Every file in the discovered tree
+    is classified into exactly one bucket (selected, skipped with a reason) so
+    the Repository Scan Summary can account for all files without silently
+    dropping any. Supported source files inside excluded/vendor folders or
+    skipped for size/minified/binary reasons are still reported as skipped.
   */
   function selectSourceFiles(entries, options) {
     const opts = options || {};
     const extensionSummary = summarizeExtensions(entries);
     const limits = {
-      maxFiles: Number(opts.maxFiles) || LIMITS.MAX_FILES,
-      maxFileBytes: Number(opts.maxFileBytes) || LIMITS.MAX_FILE_BYTES,
-      maxTotalBytes: Number(opts.maxTotalBytes) || LIMITS.MAX_TOTAL_CHARS,
+      maxFiles: Math.max(1, Number(opts.maxFiles) || LIMITS.MAX_FILES),
+      maxFileBytes: Math.max(1, Number(opts.maxFileBytes) || LIMITS.MAX_FILE_BYTES),
+      maxTotalBytes: Math.max(1, Number(opts.maxTotalBytes) || LIMITS.MAX_TOTAL_CHARS),
     };
+    const sampleLimit = Math.max(1, Number(opts.skipSampleLimit) || 25);
 
     const blobs = (Array.isArray(entries) ? entries : []).filter(
       (entry) => entry && entry.type === "file" && typeof entry.path === "string" && entry.path
     );
 
+    const seenPaths = new Set();
+    const uniqueBlobs = [];
+    blobs.forEach((entry) => {
+      if (seenPaths.has(entry.path)) {
+        return;
+      }
+      seenPaths.add(entry.path);
+      uniqueBlobs.push(entry);
+    });
+
+    const counts = {
+      excluded: 0,
+      minified: 0,
+      binary: 0,
+      oversize: 0,
+      empty: 0,
+      unsupported: 0,
+      nonSource: 0,
+      fileLimit: 0,
+      charLimit: 0,
+    };
+    const samples = {
+      excluded: [],
+      minified: [],
+      binary: [],
+      oversize: [],
+      empty: [],
+      unsupported: [],
+      nonSource: [],
+      fileLimit: [],
+      charLimit: [],
+    };
+
+    function record(reason, path) {
+      counts[reason] += 1;
+      if (samples[reason] && samples[reason].length < sampleLimit) {
+        samples[reason].push(path);
+      }
+    }
+
     let totalSourceFiles = 0;
-    let skippedOversizeCount = 0;
-    let skippedMinifiedCount = 0;
-    let skippedExcludedCount = 0;
-    let skippedTotalLimitCount = 0;
     const candidates = [];
 
-    blobs.forEach((entry) => {
-      const language = languageForPath(entry.path);
+    uniqueBlobs.forEach((entry) => {
+      const path = entry.path;
+      const language = languageForPath(path);
+
+      if (language) {
+        totalSourceFiles += 1;
+      }
+
+      if (isExcludedPath(path)) {
+        record("excluded", path);
+        return;
+      }
 
       if (!language) {
+        const ext = getExtension(path);
+        if (isBinaryPath(path)) {
+          record("binary", path);
+        } else if (ext && UNSUPPORTED_SOURCE_EXTENSIONS.has(ext)) {
+          record("unsupported", path);
+        } else {
+          record("nonSource", path);
+        }
         return;
       }
 
-      totalSourceFiles += 1;
-
-      if (isExcludedPath(entry.path)) {
-        skippedExcludedCount += 1;
+      if (isGeneratedPath(path)) {
+        record("minified", path);
         return;
       }
 
-      if (isMinifiedPath(entry.path)) {
-        skippedMinifiedCount += 1;
+      if (isBinaryPath(path)) {
+        record("binary", path);
         return;
       }
 
@@ -424,25 +522,30 @@
         : null;
 
       if (size !== null && size > limits.maxFileBytes) {
-        skippedOversizeCount += 1;
+        record("oversize", path);
         return;
       }
 
       if (size === 0) {
-        // Empty files cannot contain code problems.
+        record("empty", path);
         return;
       }
 
-      const depth = entry.path.split("/").length;
-      const inTest = isTestPath(entry.path);
-      const dir = getDirname(entry.path);
+      const depth = path.split("/").length;
+      const inTest = isTestPath(path);
+      const dir = getDirname(path);
       const topDir = dir ? dir.split("/")[0] : "";
       const shallowBonus = depth === 1 ? 0 : depth === 2 ? 2 : depth === 3 ? 4 : 7;
       const sizePenalty = size !== null && size > 50000 ? 2 : 0;
-      const score = shallowBonus + (inTest ? 10 : 0) + sizePenalty;
+      const importantDir = /^(src|app|lib|source|pkg|cmd|internal|packages|modules)$/i.test(topDir)
+        ? -2
+        : 0;
+      const entryName = getBasename(path).toLowerCase();
+      const entryBonus = /^(index|main|app|server|cli|__init__)\.[a-z0-9]+$/.test(entryName) ? -1 : 0;
+      const score = shallowBonus + (inTest ? 10 : 0) + sizePenalty + importantDir + entryBonus;
 
       candidates.push({
-        path: entry.path,
+        path,
         size,
         language,
         score,
@@ -460,19 +563,16 @@
     const remaining = candidates.slice();
     const usedGroups = new Map();
     let selectedBytes = 0;
-    let stoppedByFileLimit = false;
 
     while (remaining.length > 0) {
       if (selected.length >= limits.maxFiles) {
-        stoppedByFileLimit = true;
         break;
       }
 
-      // Pick the next candidate from the least-used top-level folder.
+      // Pick the next affordable candidate from the least-used top-level folder.
       let bestIndex = -1;
       let bestGroupCount = Infinity;
-      let firstAffordable = -1;
-      const scanLimit = Math.min(remaining.length, 40);
+      const scanLimit = Math.min(remaining.length, 200);
 
       for (let index = 0; index < scanLimit; index += 1) {
         const candidate = remaining[index];
@@ -482,24 +582,27 @@
           continue;
         }
 
-        if (firstAffordable === -1) {
-          firstAffordable = index;
-        }
-
         const groupCount = usedGroups.get(candidate.topDir || "(root)") || 0;
         if (groupCount < bestGroupCount) {
           bestGroupCount = groupCount;
           bestIndex = index;
+          if (groupCount === 0) break;
         }
       }
 
       if (bestIndex === -1) {
-        // Everything left is larger than the remaining byte budget.
-        const oversizeBudget = remaining.filter((candidate) => {
+        // Search further down the priority list before declaring the budget full.
+        for (let index = 0; index < remaining.length; index += 1) {
+          const candidate = remaining[index];
           const estimate = candidate.size === null ? 4000 : candidate.size;
-          return selectedBytes + estimate > limits.maxTotalBytes;
-        });
-        skippedTotalLimitCount += oversizeBudget.length;
+          if (selectedBytes + estimate <= limits.maxTotalBytes) {
+            bestIndex = index;
+            break;
+          }
+        }
+      }
+
+      if (bestIndex === -1) {
         break;
       }
 
@@ -510,11 +613,15 @@
       selected.push(picked);
     }
 
-    // Any candidates left over after the final item was selected also count as
-    // limited when the file cap was reached.
-    if (stoppedByFileLimit) {
-      skippedTotalLimitCount = 0;
+    if (remaining.length > 0) {
+      if (selected.length >= limits.maxFiles) {
+        remaining.forEach((candidate) => record("fileLimit", candidate.path));
+      } else {
+        remaining.forEach((candidate) => record("charLimit", candidate.path));
+      }
     }
+
+    const skippedTotalLimitCount = counts.fileLimit + counts.charLimit;
 
     return {
       selected: selected.map((item) => ({
@@ -522,14 +629,24 @@
         size: item.size,
         language: item.language,
       })),
+      discoveredCount: uniqueBlobs.length,
       totalSourceFiles,
-      skippedOversizeCount,
-      skippedMinifiedCount,
-      skippedExcludedCount,
+      skippedExcludedCount: counts.excluded,
+      skippedMinifiedCount: counts.minified,
+      skippedBinaryCount: counts.binary,
+      skippedOversizeCount: counts.oversize,
+      skippedEmptyCount: counts.empty,
+      skippedUnsupportedLanguageCount: counts.unsupported,
+      skippedNonSourceCount: counts.nonSource,
+      skippedFileLimitCount: counts.fileLimit,
+      skippedCharLimitCount: counts.charLimit,
       skippedTotalLimitCount,
+      skipSamples: samples,
+      skipCounts: counts,
       limitReached: remaining.length > 0,
       selectedBytes,
       limits,
+      skipSampleLimit: sampleLimit,
       detectedLanguageCounts: extensionSummary.languageCounts,
       unsupportedExtensions: extensionSummary.unsupportedExtensions,
       unsupportedFileCount: extensionSummary.unsupportedFileCount,
@@ -572,6 +689,10 @@
     summarizeExtensions,
     isExcludedPath,
     isMinifiedPath,
+    isGeneratedPath,
+    isBinaryPath,
+    BINARY_EXTENSIONS,
+    UNSUPPORTED_SOURCE_EXTENSIONS,
     isTestPath,
     isProbablyBinary,
     normalizeText,

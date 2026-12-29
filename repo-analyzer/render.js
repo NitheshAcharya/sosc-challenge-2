@@ -279,6 +279,102 @@
   /* ----------------------------------------------------------------------
      Analysis coverage and tool reporting
      ---------------------------------------------------------------------- */
+  function renderScanSummary(report, elements) {
+    if (!elements || !elements.scanDiscovered) {
+      return;
+    }
+
+    const analysis = report.staticAnalysis || null;
+    const summary =
+      (report && report.scanSummary) ||
+      (analysis && analysis.scanSummary) ||
+      null;
+
+    if (!summary) {
+      setText(elements.scanCoverageNote, "Repository scan summary is unavailable for this run.");
+      ["scanDiscovered", "scanSupported", "scanSelected", "scanAnalyzed", "scanSkipped", "scanFailed", "scanCoverage"].forEach((key) => {
+        if (elements[key]) setText(elements[key], "0");
+      });
+      clear(elements.scanReasons);
+      clear(elements.scanFailures);
+      elements.scanReasons.appendChild(el("li", "ra-empty-inline", "No scan summary data was produced."));
+      return;
+    }
+
+    setText(elements.scanDiscovered, formatNumber(summary.discovered || 0));
+    setText(elements.scanSupported, formatNumber(summary.supported || 0));
+    if (elements.scanSelected) setText(elements.scanSelected, formatNumber(summary.selected || 0));
+    setText(elements.scanAnalyzed, formatNumber(summary.analyzed || 0));
+    setText(elements.scanSkipped, formatNumber(summary.skipped || 0));
+    setText(elements.scanFailed, formatNumber(summary.failed || 0));
+    setText(elements.scanCoverage, `${summary.coveragePercent || 0}%`);
+
+    const lim = summary.limits || {};
+    const tree = summary.tree || {};
+    let note =
+      `${formatNumber(summary.analyzed || 0)} of ${formatNumber(summary.supported || 0)} supported source file(s) analyzed (${summary.coveragePercent || 0}% of supported source files; ${summary.discoveredCoveragePercent || 0}% of all discovered files). ` +
+      `Scan limits: ${lim.maxFiles || 0} files, ${Math.round((lim.maxFileBytes || 0) / 1000)} KB per file, ${Math.round((lim.maxTotalChars || 0) / 1000)}K total characters.`;
+    if (tree.mode) {
+      note += ` File tree discovery: ${tree.mode}, ${tree.entries || 0} entries, ${tree.requests || 0} request(s)${tree.errors ? `, ${tree.errors} error(s)` : ""}${tree.truncated ? ", truncated so coverage may be partial" : ""}${tree.entryLimitReached ? ", entry limit reached" : ""}${tree.rateLimited ? ", rate limit hit during directory walk" : ""}.`;
+    }
+    if (report.treeAvailable === false) {
+      note = "The repository file tree was not available, so no files were discovered or analyzed.";
+    }
+    setText(elements.scanCoverageNote, note);
+
+    clear(elements.scanReasons);
+    const reasons = Array.isArray(summary.reasons) ? summary.reasons : [];
+    if (reasons.length === 0) {
+      elements.scanReasons.appendChild(
+        el("li", "ra-empty-inline", "No skipped files recorded for the selected source files.")
+      );
+    } else {
+      reasons.forEach((reason) => {
+        const samples = Array.isArray(reason.samples) ? reason.samples.slice(0, 4) : [];
+        const sampleText = samples.length > 0
+          ? ` For example: ${samples.join(", ")}${reason.samples.length > samples.length ? ", ..." : ""}`
+          : "";
+        elements.scanReasons.appendChild(
+          el(
+            "li",
+            "ra-coverage-limitation",
+            `Skipped - ${reason.label || reason.key} (${reason.source === "analysis" ? "analysis" : "selection"}): ${formatNumber(reason.count)} file(s).${sampleText}`
+          )
+        );
+      });
+    }
+
+    clear(elements.scanFailures);
+    const failureReasons = Array.isArray(summary.failureReasons) ? summary.failureReasons : [];
+    const failedSamples = Array.isArray(summary.failedSamples) ? summary.failedSamples : [];
+    if (failureReasons.length === 0 && failedSamples.length === 0) {
+      elements.scanFailures.appendChild(
+        el("li", "ra-empty-inline", "No download failures were recorded.")
+      );
+    } else {
+      failureReasons.forEach((reason) => {
+        elements.scanFailures.appendChild(
+          el(
+            "li",
+            "ra-coverage-limitation",
+            `Download failure - ${reason.label || reason.key}: ${formatNumber(reason.count)} file(s).`
+          )
+        );
+      });
+      failedSamples.slice(0, 10).forEach((item) => {
+        const status = item.status ? ` (HTTP ${item.status})` : "";
+        const detail = String(item.message || item.reason || "could not be downloaded").replace(/\.+$/, "");
+        elements.scanFailures.appendChild(
+          el(
+            "li",
+            "ra-coverage-limitation",
+            `Failed file - ${item.path}${status}: ${detail}.`
+          )
+        );
+      });
+    }
+  }
+
   function renderCoverage(report, elements) {
     if (!elements || !elements.coverageSummary) {
       return;
@@ -286,6 +382,10 @@
 
     const analysis = report.staticAnalysis || null;
     const skipped = (analysis && analysis.skipped) || {};
+    const summary =
+      (report && report.scanSummary) ||
+      (analysis && analysis.scanSummary) ||
+      null;
 
     if (!analysis) {
       setText(elements.coverageSummary, "Code-level coverage information is unavailable for this run.");
@@ -304,11 +404,29 @@
     } else if (analysis.collectionFailed) {
       parts.push("Source files could not be collected for this run, so no language analyzers were executed.");
     } else {
+      const supported = summary
+        ? summary.supported
+        : analysis.totalSourceFiles || analysis.filesAnalyzed;
+      const coveragePercent = summary
+        ? summary.coveragePercent
+        : supported > 0
+        ? Math.round((analysis.filesAnalyzed / supported) * 1000) / 10
+        : 0;
+      const lim = (summary && summary.limits) || {
+        maxFiles: analysis.fileLimit,
+        maxFileBytes: analysis.fileBytesLimit || 200000,
+        maxTotalChars: analysis.charsLimit,
+      };
       parts.push(
-        `Inspected ${formatNumber(analysis.filesAnalyzed)} of ${formatNumber(analysis.totalSourceFiles || analysis.filesAnalyzed)} supported source file(s) in the bounded sample`
+        `Inspected ${formatNumber(analysis.filesAnalyzed)} of ${formatNumber(supported)} supported source file(s) (${coveragePercent}% analysis coverage)`
       );
+      if (summary) {
+        parts.push(
+          `Repository scan: ${formatNumber(summary.discovered)} file(s) discovered, ${formatNumber(summary.selected)} selected, ${formatNumber(summary.analyzed)} analyzed, ${formatNumber(summary.skipped)} skipped, ${formatNumber(summary.failed)} failed to download`
+        );
+      }
       parts.push(
-        `${formatNumber(analysis.totalChars || 0)} characters analyzed (limits: ${analysis.fileLimit} files, ${Math.round((analysis.charsLimit || 0) / 1000)}K characters)`
+        `${formatNumber(analysis.totalChars || 0)} characters analyzed (limits: ${lim.maxFiles} files, ${Math.round((lim.maxFileBytes || 0) / 1000)} KB/file, ${Math.round((lim.maxTotalChars || 0) / 1000)}K characters total per run)`
       );
       parts.push(
         `Checked ${formatNumber(report.todo ? report.todo.scannedCount : 0)} source file(s) for TODO/FIXME markers`
@@ -378,12 +496,16 @@
     /* Skipped files, unsupported extensions and honest limitations. */
     clear(elements.coverageLimits);
     const skippedParts = [];
-    if (skipped.excluded > 0) skippedParts.push(`${skipped.excluded} in excluded/generated folders`);
-    if (skipped.minified > 0) skippedParts.push(`${skipped.minified} minified`);
-    if (skipped.oversize > 0) skippedParts.push(`${skipped.oversize} over the size limit`);
-    if (skipped.totalLimit > 0) skippedParts.push(`${skipped.totalLimit} over the file/character limit`);
+    if (skipped.excluded > 0) skippedParts.push(`${skipped.excluded} in excluded/vendor/build/generated folders`);
+    if (skipped.minified > 0) skippedParts.push(`${skipped.minified} minified or generated`);
+    if (skipped.oversize > 0) skippedParts.push(`${skipped.oversize} over the per-file size limit`);
+    if (skipped.empty > 0) skippedParts.push(`${skipped.empty} empty`);
+    if (skipped.fileLimit > 0) skippedParts.push(`${skipped.fileLimit} over the file-count limit`);
+    if (skipped.charLimit > 0) skippedParts.push(`${skipped.charLimit} over the character limit`);
+    if (skipped.totalLimit > 0 && !skipped.fileLimit && !skipped.charLimit) skippedParts.push(`${skipped.totalLimit} over the file/character limit`);
     if (skipped.binary > 0) skippedParts.push(`${skipped.binary} binary`);
-    if (skipped.unsupported > 0) skippedParts.push(`${skipped.unsupported} unsupported during analysis`);
+    if (skipped.unsupported > 0) skippedParts.push(`${skipped.unsupported} unsupported language`);
+    if (skipped.nonSource > 0) skippedParts.push(`${skipped.nonSource} non-source file`);
     if (skipped.unavailable > 0) skippedParts.push(`${skipped.unavailable} unavailable`);
     if (skipped.failedFetch > 0) skippedParts.push(`${skipped.failedFetch} failed to download`);
     if (skipped.rateLimited > 0) skippedParts.push(`${skipped.rateLimited} rate-limited or access-restricted`);
@@ -393,10 +515,37 @@
       "li",
       "",
       skippedParts.length > 0
-        ? `Skipped files (with reasons): ${skippedParts.join(", ")}.`
-        : "Skipped files: none recorded for the supported source sample."
+        ? `Skipped or failed files (with reasons): ${skippedParts.join(", ")}.`
+        : "Skipped files: none recorded for the selected source files."
     );
     elements.coverageLimits.appendChild(skipItem);
+
+    if (summary && Array.isArray(summary.reasons)) {
+      summary.reasons.forEach((reason) => {
+        const samplePaths = Array.isArray(reason.samples) && reason.samples.length > 0
+          ? ` (for example: ${reason.samples.slice(0, 3).join(", ")}${reason.samples.length > 3 ? ", ..." : ""})`
+          : "";
+        elements.coverageLimits.appendChild(
+          el(
+            "li",
+            "ra-coverage-limitation",
+            `Skip reason - ${reason.label || reason.key}: ${formatNumber(reason.count)} file(s)${samplePaths}.`
+          )
+        );
+      });
+    }
+
+    if (summary && Array.isArray(summary.failureReasons)) {
+      summary.failureReasons.forEach((reason) => {
+        elements.coverageLimits.appendChild(
+          el(
+            "li",
+            "ra-coverage-limitation",
+            `Download failure - ${reason.label || reason.key}: ${formatNumber(reason.count)} file(s).`
+          )
+        );
+      });
+    }
 
     const unsupported = Array.isArray(analysis.unsupportedExtensions)
       ? analysis.unsupportedExtensions
@@ -588,7 +737,7 @@
 
     if (structure.limited) {
       parts.push(
-        `explorer capped at ${window.RepoAnalysis.LIMITS.MAX_TREE_NODES} entries and ${window.RepoAnalysis.LIMITS.MAX_CHILDREN_PER_DIR} items per folder`
+        `explorer capped at ${structure.maxNodes || window.RepoAnalysis.LIMITS.MAX_TREE_NODES} entries and ${structure.maxChildrenPerDir || window.RepoAnalysis.LIMITS.MAX_CHILDREN_PER_DIR} items per folder`
       );
     }
 
@@ -1024,6 +1173,7 @@
     buildBlobUrl,
     renderHeader,
     renderOverview,
+    renderScanSummary,
     renderCoverage,
     renderTree,
     renderTreeMeta,

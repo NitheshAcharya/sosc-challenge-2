@@ -46,10 +46,48 @@
     return `${label} could not be loaded.`;
   }
 
+  function resolveScanConfig(overrides) {
+    if (window.RepoConfig && typeof window.RepoConfig.resolve === "function") {
+      try {
+        return window.RepoConfig.resolve(overrides || {});
+      } catch (error) {
+        // Fall through to bounded defaults below.
+      }
+    }
+    return Object.assign(
+      {
+        maxFiles: 120,
+        maxFileBytes: 200000,
+        maxTotalChars: 3000000,
+        maxFindings: 180,
+        maxFindingsPerRule: 30,
+        maxScanFiles: 40,
+        maxConfigFiles: 12,
+        maxScanFileBytes: 120000,
+        maxMarkers: 100,
+        fetchConcurrency: 4,
+        fetchBatchSize: 16,
+        maxTreeRequests: 24,
+        maxTreeEntries: 100000,
+        maxTreeNodes: 2000,
+        maxChildrenPerDir: 250,
+        maxIssuePages: 5,
+        maxLabelPages: 3,
+        issuePerPage: 50,
+        skipSampleLimit: 25,
+        failedFileSampleLimit: 100,
+        retryRawFetch: 1,
+      },
+      overrides && typeof overrides === "object" ? overrides : {}
+    );
+  }
+
   async function collectReport(parsed, options) {
     const opts = options || {};
     const signal = opts.signal;
     const notify = typeof opts.onProgress === "function" ? opts.onProgress : function () {};
+    const config = resolveScanConfig(opts.config);
+    const issuePerPage = Math.max(10, Math.min(100, Number(config.issuePerPage) || ISSUE_PER_PAGE));
 
     const warnings = [];
     let repo;
@@ -68,7 +106,7 @@
       errorMessage: "",
       gfiFailed: false,
       helpFailed: false,
-      perPage: ISSUE_PER_PAGE,
+      perPage: issuePerPage,
     };
 
     window.RepoGitHub.resetRateTracking();
@@ -105,7 +143,7 @@
 
     tasks.push({
       key: "tree",
-      run: () => window.RepoGitHub.fetchTree(parsed, branch, signal),
+      run: () => window.RepoGitHub.fetchTree(parsed, branch, signal, { config }),
     });
     tasks.push({
       key: "readme",
@@ -114,7 +152,7 @@
     tasks.push({
       key: "issues",
       run: () =>
-        window.RepoGitHub.fetchIssues(parsed, { perPage: ISSUE_PER_PAGE, signal }),
+        window.RepoGitHub.fetchIssues(parsed, { perPage: issuePerPage, signal, config }),
     });
     tasks.push({
       key: "languages",
@@ -125,8 +163,9 @@
       run: () =>
         window.RepoGitHub.fetchIssues(parsed, {
           labels: "good first issue",
-          perPage: LABEL_PER_PAGE,
+          perPage: Math.min(issuePerPage, LABEL_PER_PAGE),
           signal,
+          config,
         }),
     });
     tasks.push({
@@ -134,8 +173,9 @@
       run: () =>
         window.RepoGitHub.fetchIssues(parsed, {
           labels: "help wanted",
-          perPage: LABEL_PER_PAGE,
+          perPage: Math.min(issuePerPage, LABEL_PER_PAGE),
           signal,
+          config,
         }),
     });
 
@@ -216,6 +256,26 @@
         issueDetail = value;
       } else if (task.key === "tree") {
         tree = value;
+        if (value && value.treeRateLimited) {
+          warnings.push(
+            "GitHub's file tree request hit the API rate limit during the directory walk, so only part of the file tree could be discovered."
+          );
+        }
+        if (value && value.treeErrors > 0) {
+          warnings.push(
+            `${value.treeErrors} file tree request(s) failed during the directory-by-directory fallback, so nested folders may be missing from this run.`
+          );
+        }
+        if (value && value.entryLimitReached) {
+          warnings.push(
+            `The file tree entry limit (${config.maxTreeEntries} entries) was reached, so discovery stopped early and coverage is partial.`
+          );
+        }
+        if (value && value.treeMode === "recursive+partial-directory-walk") {
+          warnings.push(
+            `GitHub truncated the recursive file tree and the directory-by-directory fallback stopped after ${value.treeRequests || 0} request(s), so only part of the tree was discovered.`
+          );
+        }
       } else if (task.key === "readme") {
         readme = value;
       } else if (task.key === "languages") {
@@ -226,7 +286,12 @@
         issueState.reason = value.reason || "";
         if (value.truncated) {
           warnings.push(
-            "GitHub returned more issue pages than the bounded sample, so the issue list only covers the first pages fetched."
+            "GitHub returned more issue pages than the configured page limit, so the issue list only covers the first pages fetched."
+          );
+        }
+        if (value.partial) {
+          warnings.push(
+            "A later page of issues could not be loaded, so the issue list is partial."
           );
         }
       } else if (task.key === "gfi") {
@@ -245,6 +310,14 @@
     }
 
     /* ---- Source/config scan via raw.githubusercontent.com ---- */
+    const fallbackLimits = window.RepoCodeUtils ? window.RepoCodeUtils.LIMITS : {
+      MAX_FILES: Number(config.maxFiles) || 120,
+      MAX_FILE_BYTES: Number(config.maxFileBytes) || 200000,
+      MAX_TOTAL_CHARS: Number(config.maxTotalChars) || 3000000,
+    };
+    const maxMarkers = Math.max(1, Number(config.maxMarkers) || 100);
+    const skipSampleLimit = Math.max(1, Number(config.skipSampleLimit) || 25);
+    const failedFileSampleLimit = Math.max(1, Number(config.failedFileSampleLimit) || 100);
     let scan = {
       markers: [],
       scannedFiles: [],
@@ -252,49 +325,102 @@
       skippedCount: 0,
       totalSourceFiles: 0,
       limitReached: false,
-      limit: window.RepoAnalysis.LIMITS.MAX_SCAN_FILES,
+      limit: Number(config.maxScanFiles) || 40,
+      failedSamples: [],
     };
     const configContents = {};
     const staticFiles = [];
     const staticSelection = {
       selected: [],
+      discoveredCount: 0,
       totalSourceFiles: 0,
       skippedOversizeCount: 0,
       skippedMinifiedCount: 0,
       skippedExcludedCount: 0,
+      skippedBinaryCount: 0,
+      skippedEmptyCount: 0,
+      skippedUnsupportedLanguageCount: 0,
+      skippedNonSourceCount: 0,
+      skippedFileLimitCount: 0,
+      skippedCharLimitCount: 0,
       skippedTotalLimitCount: 0,
+      skipCounts: null,
+      skipSamples: null,
       limitReached: false,
-      limits: window.RepoCodeUtils ? window.RepoCodeUtils.LIMITS : null,
+      limits: fallbackLimits,
     };
     const staticMeta = {
       treeAvailable: Boolean(tree),
+      treeTruncated: Boolean(tree && tree.truncated),
+      tree: tree
+        ? {
+            truncated: Boolean(tree.truncated),
+            requests: Number(tree.treeRequests) || 0,
+            errors: Number(tree.treeErrors) || 0,
+            rateLimited: Boolean(tree.treeRateLimited),
+            entryLimitReached: Boolean(tree.entryLimitReached),
+            mode: typeof tree.treeMode === "string" ? tree.treeMode : "",
+            entries: Array.isArray(tree.entries) ? tree.entries.length : 0,
+          }
+        : null,
       selectedCount: 0,
+      discoveredCount: 0,
       totalSourceFiles: 0,
       skippedOversizeCount: 0,
       skippedMinifiedCount: 0,
       skippedExcludedCount: 0,
+      skippedBinaryCount: 0,
+      skippedEmptyCount: 0,
+      skippedUnsupportedLanguageCount: 0,
+      skippedNonSourceCount: 0,
+      skippedFileLimitCount: 0,
+      skippedCharLimitCount: 0,
       skippedTotalLimitCount: 0,
+      skipCounts: null,
+      skipSamples: null,
+      skipSampleLimit,
+      failedFileSampleLimit,
       limitReached: false,
       failedFetchCount: 0,
       rateLimitedCount: 0,
       unavailableCount: 0,
+      failedSamples: [],
       collectionFailed: Boolean(!tree),
+      fetchConcurrency: Number(config.fetchConcurrency) || 4,
+      fetchBatchSize: Number(config.fetchBatchSize) || 16,
+      fetchBatches: 0,
+      fetchRequested: 0,
+      fetchCompleted: 0,
     };
     const fileSet = new Set();
 
     if (tree && Array.isArray(tree.entries)) {
-      const candidates = window.RepoAnalysis.computeScanCandidates(tree.entries);
+      const candidates = window.RepoAnalysis.computeScanCandidates(tree.entries, { config });
       const selection = window.RepoCodeUtils
-        ? window.RepoCodeUtils.selectSourceFiles(tree.entries)
+        ? window.RepoCodeUtils.selectSourceFiles(tree.entries, {
+            maxFiles: config.maxFiles,
+            maxFileBytes: config.maxFileBytes,
+            maxTotalBytes: config.maxTotalChars,
+            skipSampleLimit,
+          })
         : staticSelection;
 
       Object.assign(staticSelection, selection);
       staticMeta.selectedCount = selection.selected.length;
+      staticMeta.discoveredCount = Number(selection.discoveredCount) || 0;
       staticMeta.totalSourceFiles = selection.totalSourceFiles;
-      staticMeta.skippedOversizeCount = selection.skippedOversizeCount;
-      staticMeta.skippedMinifiedCount = selection.skippedMinifiedCount;
-      staticMeta.skippedExcludedCount = selection.skippedExcludedCount;
-      staticMeta.skippedTotalLimitCount = selection.skippedTotalLimitCount;
+      staticMeta.skippedOversizeCount = Number(selection.skippedOversizeCount) || 0;
+      staticMeta.skippedMinifiedCount = Number(selection.skippedMinifiedCount) || 0;
+      staticMeta.skippedExcludedCount = Number(selection.skippedExcludedCount) || 0;
+      staticMeta.skippedBinaryCount = Number(selection.skippedBinaryCount) || 0;
+      staticMeta.skippedEmptyCount = Number(selection.skippedEmptyCount) || 0;
+      staticMeta.skippedUnsupportedLanguageCount = Number(selection.skippedUnsupportedLanguageCount) || 0;
+      staticMeta.skippedNonSourceCount = Number(selection.skippedNonSourceCount) || 0;
+      staticMeta.skippedFileLimitCount = Number(selection.skippedFileLimitCount) || 0;
+      staticMeta.skippedCharLimitCount = Number(selection.skippedCharLimitCount) || 0;
+      staticMeta.skippedTotalLimitCount = Number(selection.skippedTotalLimitCount) || 0;
+      staticMeta.skipCounts = selection.skipCounts || null;
+      staticMeta.skipSamples = selection.skipSamples || null;
       staticMeta.limitReached = Boolean(selection.limitReached);
       staticMeta.detectedLanguageCounts = selection.detectedLanguageCounts || {};
       staticMeta.unsupportedExtensions = selection.unsupportedExtensions || [];
@@ -320,83 +446,80 @@
       candidates.configPaths.forEach((path) => need(path, "config"));
       selection.selected.forEach((item) => need(item.path, "static"));
 
-      if (neededPaths.size > 0) {
-        const selectedStaticCount = selection.selected.length;
-        notify(
-          "Inspecting a sample of source files\u2026",
-          selectedStaticCount > 0
-            ? `Running built-in static checks on up to ${selectedStaticCount} source file(s), looking for TODO/FIXME text and reading a few dependency files. Repository code is never executed.`
-            : "Looking for TODO/FIXME text and reading a few dependency files. Repository code is never executed."
-        );
+      const scanState = {
+        scannedFiles: [],
+        markers: [],
+        failedCount: 0,
+        failedSamples: [],
+      };
 
-        const requests = Array.from(neededPaths.values());
-
-        const rawSettled = await Promise.allSettled(
-          requests.map((request) =>
-            window.RepoGitHub.fetchRawFile(parsed, branch, request.path, signal)
-          )
-        );
-
-        if (signal && signal.aborted) {
-          const abortError = new Error("Aborted");
-          abortError.name = "AbortError";
-          throw abortError;
-        }
-
-        const scannedFiles = [];
-        const markers = [];
-        let failedCount = 0;
-        const maxMarkers = window.RepoAnalysis.LIMITS.MAX_MARKERS;
-
-        rawSettled.forEach((outcome, index) => {
-          const request = requests[index];
-
-          if (outcome.status === "rejected") {
-            if (outcome.reason && outcome.reason.name === "AbortError") {
-              throw outcome.reason;
-            }
-
-            const error = outcome.reason || {};
+      function processFetchBatch(results) {
+        (Array.isArray(results) ? results : []).forEach((result) => {
+          const request = (result && result.request) || { path: result && result.path };
+          if (!result || !result.ok) {
+            const error = (result && result.error) || {};
             const isRateLimit =
-              error.kind === "rate-limit" || error.status === 403 || error.status === 429;
+              error.kind === "rate-limit" ||
+              error.rateLimited ||
+              error.status === 403 ||
+              error.status === 429;
+            const reason = isRateLimit
+              ? "rate-limited"
+              : error.status === 404
+              ? "unavailable"
+              : error.kind || "http";
+            const message =
+              error.userMessage || error.message || "The file could not be downloaded.";
 
             if (request.scan) {
-              failedCount += 1;
+              scanState.failedCount += 1;
+              if (scanState.failedSamples.length < failedFileSampleLimit) {
+                scanState.failedSamples.push({
+                  path: request.path,
+                  status: Number(error.status) || null,
+                  reason,
+                  message,
+                });
+              }
             }
 
             if (request.static) {
               staticMeta.failedFetchCount += 1;
-              if (isRateLimit) {
-                staticMeta.rateLimitedCount += 1;
-              }
-              if (error.status === 404) {
-                staticMeta.unavailableCount += 1;
+              if (isRateLimit) staticMeta.rateLimitedCount += 1;
+              if (error.status === 404) staticMeta.unavailableCount += 1;
+              if (staticMeta.failedSamples.length < failedFileSampleLimit) {
+                staticMeta.failedSamples.push({
+                  path: request.path,
+                  status: Number(error.status) || null,
+                  reason,
+                  message,
+                });
               }
             }
             return;
           }
 
-          const text = outcome.value;
+          const text = result.text;
 
           if (request.config) {
             configContents[request.path] = text;
           }
 
           if (request.scan) {
-            scannedFiles.push({
+            scanState.scannedFiles.push({
               path: request.path,
               size: typeof text === "string" ? text.length : 0,
             });
 
-            if (markers.length < maxMarkers) {
+            if (scanState.markers.length < maxMarkers) {
               const found = window.RepoAnalysis.scanTextForMarkers(
                 text,
                 request.path,
-                Math.min(6, maxMarkers - markers.length)
+                Math.min(6, maxMarkers - scanState.markers.length)
               );
               found.forEach((item) => {
-                if (markers.length < maxMarkers) {
-                  markers.push(item);
+                if (scanState.markers.length < maxMarkers) {
+                  scanState.markers.push(item);
                 }
               });
             }
@@ -406,11 +529,48 @@
             staticFiles.push({ path: request.path, text });
           }
         });
+      }
+
+      if (neededPaths.size > 0) {
+        const selectedStaticCount = selection.selected.length;
+        notify(
+          "Inspecting selected repository files\u2026",
+          `Downloading up to ${neededPaths.size} selected file(s) (${selectedStaticCount} source file(s) for built-in checks, plus TODO scan and dependency files) in batches of up to ${staticMeta.fetchBatchSize} with concurrency ${staticMeta.fetchConcurrency}. Repository code is never executed.`
+        );
+
+        const requests = Array.from(neededPaths.values());
+        staticMeta.fetchRequested = requests.length;
+
+        const fetchSummary = await window.RepoGitHub.fetchRawFiles(parsed, branch, requests, {
+          config,
+          concurrency: config.fetchConcurrency,
+          batchSize: config.fetchBatchSize,
+          retries: config.retryRawFetch,
+          signal,
+          onBatch: (results, meta) => {
+            processFetchBatch(results);
+            staticMeta.fetchBatches = Number(meta && meta.batchIndex) + 1;
+            staticMeta.fetchCompleted = Number(meta && meta.completed) || staticMeta.fetchCompleted;
+            if (signal && signal.aborted) return;
+            notify(
+              "Inspecting selected repository files\u2026",
+              `Downloaded ${staticMeta.fetchCompleted} of ${requests.length} selected file(s) in batches of up to ${staticMeta.fetchBatchSize}. Repository code is never executed.`
+            );
+          },
+        });
+
+        if (signal && signal.aborted) {
+          const abortError = new Error("Aborted");
+          abortError.name = "AbortError";
+          throw abortError;
+        }
+
+        staticMeta.fetchSummary = fetchSummary;
 
         if (
           candidates.scanPaths.length > 0 &&
-          scannedFiles.length === 0 &&
-          failedCount === candidates.scanPaths.length
+          scanState.scannedFiles.length === 0 &&
+          scanState.failedCount === candidates.scanPaths.length
         ) {
           warnings.push(
             "None of the selected source files could be read from GitHub's raw content host, so the TODO/FIXME scan was skipped."
@@ -418,9 +578,10 @@
         }
 
         scan = {
-          markers,
-          scannedFiles,
-          failedCount,
+          markers: scanState.markers,
+          scannedFiles: scanState.scannedFiles,
+          failedCount: scanState.failedCount,
+          failedSamples: scanState.failedSamples,
           skippedCount: candidates.skippedCount,
           totalSourceFiles: candidates.totalSourceFiles,
           limitReached: candidates.limitReached,
@@ -431,6 +592,7 @@
           markers: [],
           scannedFiles: [],
           failedCount: 0,
+          failedSamples: [],
           skippedCount: candidates.skippedCount,
           totalSourceFiles: candidates.totalSourceFiles,
           limitReached: false,
@@ -446,6 +608,7 @@
           files: staticFiles,
           fileSet,
           info: staticMeta,
+          config,
         });
       } else {
         staticAnalysis = {
@@ -473,9 +636,10 @@
           filesSelected: 0,
           filesAnalyzed: 0,
           totalSourceFiles: staticMeta.totalSourceFiles,
-          fileLimit: 24,
+          discoveredCount: staticMeta.discoveredCount,
+          fileLimit: Number(config.maxFiles) || fallbackLimits.MAX_FILES,
           totalChars: 0,
-          charsLimit: 120000,
+          charsLimit: Number(config.maxTotalChars) || fallbackLimits.MAX_TOTAL_CHARS,
           limitReached: false,
           rateLimited: false,
           analyzerErrors: 0,
@@ -483,15 +647,19 @@
           truncated: false,
           totalBeforeCaps: 0,
           skipped: {
-            binary: 0,
-            oversize: 0,
-            minified: 0,
-            excluded: 0,
-            unsupported: 0,
-            totalLimit: 0,
-            failedFetch: 0,
-            rateLimited: 0,
-            unavailable: 0,
+            binary: staticMeta.skippedBinaryCount,
+            oversize: staticMeta.skippedOversizeCount,
+            minified: staticMeta.skippedMinifiedCount,
+            excluded: staticMeta.skippedExcludedCount,
+            empty: staticMeta.skippedEmptyCount,
+            nonSource: staticMeta.skippedNonSourceCount,
+            unsupported: staticMeta.skippedUnsupportedLanguageCount,
+            fileLimit: staticMeta.skippedFileLimitCount,
+            charLimit: staticMeta.skippedCharLimitCount,
+            totalLimit: staticMeta.skippedTotalLimitCount,
+            failedFetch: staticMeta.failedFetchCount,
+            rateLimited: staticMeta.rateLimitedCount,
+            unavailable: staticMeta.unavailableCount,
             unverified: 0,
           },
         };
@@ -520,6 +688,7 @@
       scan,
       staticAnalysis,
       configs: { contents: configContents },
+      config,
       warnings,
       rate: window.RepoGitHub.getRateSnapshot(),
     });

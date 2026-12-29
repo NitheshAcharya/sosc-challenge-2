@@ -10525,3 +10525,34 @@ svg {
     max-height: 26rem;
   }
 }
+
+.ra-scan-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 0.5rem;
+  margin: 0.5rem 0 0.65rem;
+}
+
+.ra-scan-summary-grid > div {
+  padding: 0.5rem 0.6rem;
+  border: 1px solid #e0ede6;
+  border-radius: 10px;
+  background: #f9fcfa;
+  min-width: 0;
+}
+
+.ra-scan-summary-grid dt {
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 750;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.ra-scan-summary-grid dd {
+  margin: 0.15rem 0 0;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}

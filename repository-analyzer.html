@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#137a4b">
   <title>GitHub Repository Analyzer | OpenSource Buddy</title>
   <link rel="stylesheet" href="style.css">
+  <script src="repo-analyzer/config.js" defer></script>
   <script src="repo-analyzer/github-api.js" defer></script>
   <script src="repo-analyzer/file-info.js" defer></script>
   <script src="repo-analyzer/docs-config.js" defer></script>
@@ -72,7 +73,7 @@
           <div>
             <p class="section-kicker">Tool 02 &middot; GitHub Repository Analyzer</p>
             <h2 id="issue-explainer-title">Understand a GitHub repository before you contribute</h2>
-            <p>Paste a public GitHub repository or issue link. OpenSource Buddy reads GitHub&rsquo;s public API and a small sample of source files, explains the project, its files, open issues and contribution opportunities, and runs built-in static checks that report exact file names, line numbers, explanations and evidence. The built-in checks work without AI; the optional AI Repository Assistant uses Groq Cloud through a small local backend when configured, and repository code is never executed or modified.</p>
+            <p>Paste a public GitHub repository or issue link. OpenSource Buddy reads GitHub&rsquo;s public API and selected source files within configurable scan limits, explains the project, its files, open issues and contribution opportunities, and runs built-in static checks that report exact file names, line numbers, explanations and evidence. The built-in checks work without AI; the optional AI Repository Assistant uses Groq Cloud through a small local backend when configured, and repository code is never executed or modified.</p>
           </div>
           <p class="safe-badge">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5.2c0 4.2 2.8 7.8 7 9.8 4.2-2 7-5.6 7-9.8V6l-7-3Z"/><path d="m9 12 2.1 2.1L15.2 10"/></svg>
@@ -113,7 +114,7 @@
             </span>
             <p class="detail-label">Start here</p>
             <h3>Paste a repository link to explore the project</h3>
-            <p>OpenSource Buddy reads GitHub&rsquo;s public data and a sample of source files to build a plain-English dashboard: project overview, expandable file explorer, README viewer, open issues, code-level static findings, TODO/FIXME markers, contribution opportunities and a repository health summary. Issue links still work too.</p>
+            <p>OpenSource Buddy reads GitHub&rsquo;s public data and selected source files within configurable scan limits to build a plain-English dashboard: project overview, Repository Scan Summary, expandable file explorer, README viewer, open issues, code-level static findings, TODO/FIXME markers, contribution opportunities and a repository health summary. Issue links still work too.</p>
             <ul class="issue-placeholder-points">
               <li>Overview and beginner-friendly explanation of the project&rsquo;s purpose</li>
               <li>Codebase Explorer with important files, languages and README</li>
@@ -202,7 +203,22 @@
                 <article class="ra-card ra-coverage-card">
                   <p class="detail-label">Analysis coverage</p>
                   <h3>What was actually checked</h3>
-                  <p class="ra-card-note">Only a bounded sample of source files is downloaded as text. Built-in browser-side checks run on that sample and never upload content automatically; repository code is never executed. The optional AI Assistant sends only a compact summary of analyzer results to Groq Cloud when you ask it to.</p>
+                  <p class="ra-card-note">Only files selected within configurable scan limits are downloaded as text in small batches. Built-in browser-side checks run on those files and never upload content automatically; repository code is never executed. The optional AI Assistant sends only a compact summary of analyzer results to Groq Cloud when you ask it to.</p>
+                  <div class="ra-coverage-section" id="ra-scan-summary" aria-labelledby="ra-scan-summary-title">
+                    <h4 id="ra-scan-summary-title">Repository Scan Summary</h4>
+                    <dl class="ra-scan-summary-grid">
+                      <div><dt>Total discovered</dt><dd id="ra-scan-discovered">0</dd></div>
+                      <div><dt>Supported source files</dt><dd id="ra-scan-supported">0</dd></div>
+                      <div><dt>Selected for checks</dt><dd id="ra-scan-selected">0</dd></div>
+                      <div><dt>Analysed</dt><dd id="ra-scan-analyzed">0</dd></div>
+                      <div><dt>Skipped</dt><dd id="ra-scan-skipped">0</dd></div>
+                      <div><dt>Failed</dt><dd id="ra-scan-failed">0</dd></div>
+                      <div><dt>Analysis coverage</dt><dd id="ra-scan-coverage">0%</dd></div>
+                    </dl>
+                    <p class="ra-meta-line" id="ra-scan-coverage-note"></p>
+                    <ul class="ra-coverage-limits" id="ra-scan-reasons"></ul>
+                    <ul class="ra-coverage-limits" id="ra-scan-failures"></ul>
+                  </div>
                   <p class="ra-meta-line" id="ra-coverage-summary"></p>
                   <div class="ra-coverage-section">
                     <h4>Tools and analyzers actually executed</h4>
@@ -323,7 +339,7 @@
               <article class="ra-card ra-code-card">
                 <p class="detail-label">Code-level static analysis</p>
                 <h3>Source findings with exact file, line and evidence</h3>
-                <p class="ra-card-note">Built-in browser-side checks inspect a small sample of Python, JavaScript, TypeScript, Java, C, C++, HTML, CSS, PHP, Go and Ruby files. Files are downloaded as text and never executed. These are lightweight rule-based checks, not Ruff, ESLint, tsc, compilers, PHPStan, go vet, RuboCop or a security audit; external tools are not run in this browser-only build, so review each finding before acting on it.</p>
+                <p class="ra-card-note">Built-in browser-side checks inspect selected Python, JavaScript (including JSX), TypeScript (including TSX), Java, C, C++, HTML, CSS, PHP, Go and Ruby files within configurable scan limits. Files are downloaded as text in batches and never executed. These are lightweight rule-based checks, not Ruff, ESLint, tsc, compilers, PHPStan, go vet, RuboCop or a security audit; external tools are not run in this browser-only build, so review each finding before acting on it.</p>
                 <div class="ra-code-class-summary" id="ra-code-class-summary" aria-label="Findings by category"></div>
                 <p class="ra-meta-line" id="ra-code-summary"></p>
                 <p class="ra-inline-notice" id="ra-code-notice" hidden></p>
@@ -360,7 +376,7 @@
                 </div>
                 <p class="ra-empty-state" id="ra-code-empty" hidden></p>
                 <ul class="ra-code-findings" id="ra-code-list" hidden></ul>
-                <p class="ra-hint">Static analysis is limited to a sample of at most 24 supported source files (with per-file size and total character limits). Binary, minified, generated and excluded-folder files are skipped, and findings are capped per rule. Expand any finding to inspect the captured source context around its line.</p>
+                <p class="ra-hint">Static analysis is limited to a configurable number of supported source files (default up to 120, with per-file size and total character limits; override with URL parameters, window.REPO_ANALYZER_CONFIG or saved settings). Binary, minified, generated, vendor/build and excluded-folder files are skipped and listed with reasons in the Repository Scan Summary, and findings are capped per rule. Expand any finding to inspect the captured source context around its line.</p>
               </article>
 
               <article class="ra-card">
@@ -392,7 +408,7 @@
                 <h3>Unfinished-work notes in scanned source files</h3>
                 <p class="ra-meta-line" id="ra-todo-summary"></p>
                 <ul class="ra-todo-list" id="ra-todo-list"></ul>
-                <p class="ra-hint">Markers are notes left by developers. They are not proof of a bug. Only a small sample of source files is scanned, and repository code is never executed.</p>
+                <p class="ra-hint">Markers are notes left by developers. They are not proof of a bug. Only files selected within the configurable scan limit are scanned, and repository code is never executed.</p>
               </article>
             </div>
 
@@ -549,7 +565,7 @@
                 <h3>Method and limits</h3>
                 <p>Statuses are labels, not scores. &ldquo;Looks good&rdquo; means the checks passed for the data GitHub returned &mdash; not a guarantee. &ldquo;Could be improved&rdquo; or &ldquo;Needs attention&rdquo; means a check found a gap. &ldquo;Limited data&rdquo; means the relevant request failed or was skipped, so nothing is guessed.</p>
                 <p id="ra-health-method-data"></p>
-                <p>This tool uses only the public GitHub REST API and public raw file content. It scans a small sample of files, runs built-in static checks on supported source files, never downloads the whole repository and never executes repository code.</p>
+                <p>This tool uses only the public GitHub REST API and public raw file content. It discovers files with GitHub's tree API, fetches selected files in small batches within configurable limits, runs built-in static checks on supported source files, never downloads the whole repository and never executes repository code.</p>
               </article>
             </div>
           </div>
